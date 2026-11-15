@@ -145,6 +145,7 @@ export const lab = {
     const firstSelect = results.find(result => result.columns.length > 0)
     return {
       sql, ok, error,
+      statements: results.map(result => result.sql),   // มากกว่า 1 = payload มี ; แล้วรันคำสั่งที่สองได้ (stacked query)
       columns: firstSelect?.columns ?? [],
       rows: firstSelect?.rows ?? [],
       secrets: await this.secretValues(),

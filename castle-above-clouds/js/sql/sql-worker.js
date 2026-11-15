@@ -40,32 +40,44 @@ function selectRows(db, sql, params = []) {
   }
 }
 
+/* คำสั่งที่เขียนข้อมูล: INSERT / UPDATE / DELETE / REPLACE (มี WITH … นำหน้า หรือคอมเมนต์ก็ได้) */
+const WRITE_SQL = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|replace)\b/i
+
+/* มี transaction ค้างอยู่ไหม (BEGIN แล้วยังไม่ COMMIT / ROLLBACK) · เปิด BEGIN ซ้อนไม่ได้ = ค้างอยู่ */
+function inTransaction(db) {
+  try { db.exec('BEGIN'); db.exec('ROLLBACK'); return false }
+  catch { return true }
+}
+
 /* SQL ที่ผู้ใช้พิมพ์ อาจมีหลายคำสั่งคั่นด้วย ; → รันทีละคำสั่ง เก็บผลของแต่ละคำสั่ง */
 function runStatements(db, sql, maxRows) {
   const results = []
   try {
     for (const statement of db.iterateStatements(sql)) {
       const columns = statement.getColumnNames()
+      const write = WRITE_SQL.test(statement.getSQL())
 
       // INSERT / UPDATE / DELETE / CREATE … : ไม่มีแถวคืน แต่นับจำนวนแถวที่เปลี่ยน
       if (columns.length === 0) {
         statement.step()
-        results.push({ sql: statement.getSQL(), columns, rows: [], changes: db.getRowsModified() })
+        results.push({ sql: statement.getSQL(), columns, rows: [], changes: db.getRowsModified(), write })
         continue
       }
 
-      // SELECT : อ่านแถวทั้งหมด (ตัดที่ maxRows กันหน้าเว็บค้าง)
+      // SELECT (หรือ INSERT / UPDATE / DELETE … RETURNING) : อ่านแถว (ตัดที่ maxRows กันหน้าเว็บค้าง)
       const rows = []
       let truncated = false
       while (statement.step()) {
-        if (rows.length >= maxRows) { truncated = true; break }
+        if (rows.length >= maxRows) { truncated = true; if (!write) break; continue }   // คำสั่งเขียนต้องรันจนจบ
         rows.push(statement.get())
       }
-      results.push({ sql: statement.getSQL(), columns, rows, truncated })
+      const result = { sql: statement.getSQL(), columns, rows, truncated }
+      if (write) Object.assign(result, { changes: db.getRowsModified(), write })   // RETURNING ก็เปลี่ยนข้อมูล ต้องบันทึก
+      results.push(result)
     }
-    return { ok: true, results }
+    return { ok: true, results, inTransaction: inTransaction(db) }
   } catch (e) {
-    return { ok: false, results, error: errorText(e) }
+    return { ok: false, results, error: errorText(e), inTransaction: inTransaction(db) }
   }
 }
 
@@ -119,6 +131,8 @@ const handlers = {
   /* ทั้งฐานข้อมูลเป็นไบต์ของไฟล์ SQLite (ไว้บันทึกลง castle.db) */
   export({ name }) {
     const db = getDatabase(name)
+    // export() ปิดแล้วเปิด connection ใหม่ → transaction ที่ค้างอยู่จะถูก ROLLBACK เงียบ ๆ จึงไม่ยอม export
+    if (inTransaction(db)) throw new Error('a transaction is still open (BEGIN without COMMIT) — run COMMIT to save or ROLLBACK to undo')
     const bytes = db.export()
     db.run('PRAGMA foreign_keys = ON;')   // export() เปิด connection ใหม่ ต้องเปิด FK อีกครั้ง
     return { bytes }

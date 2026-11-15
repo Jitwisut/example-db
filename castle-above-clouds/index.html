@@ -1264,14 +1264,15 @@ const LABELS = new Map(), labelLayer = $('labels')
 function label(key, html, get, cls = '') {
   let L = LABELS.get(key)
   if (!L) { const el = document.createElement('div'); labelLayer.appendChild(el); L = { el }; LABELS.set(key, L) }
-  L.el.className = 'tag ' + cls; L.el.innerHTML = html; L.get = get; return L
+  // the object may not be in the scene (e.g. a lantern with no building_id and no island_id): keep the label hidden
+  L.el.className = 'tag ' + cls; L.el.innerHTML = html; L.get = typeof get === 'function' ? get : () => null; return L
 }
 function clearLabels(prefix = '') { for (const [k, L] of LABELS) if (k.startsWith(prefix)) { L.el.remove(); LABELS.delete(k) } }
 const esc = s => String(s ?? 'NULL').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const _v = new THREE.Vector3()
 function updateLabels() {
   for (const L of LABELS.values()) {
-    const p = L.get(_v); if (!p) { L.el.style.display = 'none'; continue }
+    const p = typeof L.get === 'function' ? L.get(_v) : null; if (!p) { L.el.style.display = 'none'; continue }
     p.project(camera)
     if (p.z > 1 || Math.abs(p.x) > 1.15 || Math.abs(p.y) > 1.15) { L.el.style.display = 'none'; continue }
     L.el.style.display = ''
@@ -1564,6 +1565,12 @@ function demolishBuilding(id) {
   const ent = ENT.buildings.get(id); if (!ent) return
   burst(ent.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 1, 0)), 'dissolve')
   ent.island.remove(ent.group); ent.island.remove(ent.proxy)
+  // an original building's windows live in its island's batch: collapse them so they don't float in the air
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0)
+  for (const it of ent.windows) if (it.batch !== ent.winBatch) {
+    it.batch.inst.setMatrixAt(it.index, zero); it.batch.inst.instanceMatrix.needsUpdate = true
+    const k = it.batch.items.indexOf(it); if (k >= 0) it.batch.items.splice(k, 1)
+  }
   ENT.buildings.delete(id); roofMats.delete(id); STATE.hl.delete(id)
   const k = pickables.indexOf(ent.proxy); if (k >= 0) pickables.splice(k, 1)
   const w = winBatches.indexOf(ent.winBatch); if (w >= 0) winBatches.splice(w, 1)
@@ -1643,8 +1650,13 @@ function refreshGhosts() {
     else if (st.virtual) label(`ghost:i:${id}`, `NEW ISLAND #${id} · ${esc(st.name)}<small>altitude ${esc(st.altitude)} m · ${esc(st.district)} — inserted row</small>`, anchorOf.islands(id), 'delta')
   }
 }
+const UNPLACED = new Map()   // lantern id → its row (as JSON) while it has no place in the scene
 function applySnapshot(next, { animate = true } = {}) {
-  const ch = { lanternsAdded: [], lanternsRemoved: [], lanternsChanged: [], buildingFields: [], buildingsDeleted: [], buildingsAdded: [], residents: [], islands: [], routes: [] }
+  const ch = { lanternsAdded: [], lanternsRemoved: [], lanternsChanged: [], buildingFields: [], buildingsDeleted: [], buildingsAdded: [], residents: [], islands: [], routes: [], unplaced: [] }
+  const rebuilt = new Set()   // buildings rebuilt this time (new island_id / type)
+  // lantern rows with nowhere to hang (no building_id, no island_id): report each one once, when its row changes
+  const noteUnplaced = row => { const sig = JSON.stringify(row); if (UNPLACED.get(row.id) !== sig) { UNPLACED.set(row.id, sig); ch.unplaced.push(row.id) } }
+  for (const id of [...UNPLACED.keys()]) if (!next.lanterns.some(l => l.id === id)) UNPLACED.delete(id)
   SNAP = next
   // islands
   const ni = new Map(next.islands.map(i => [i.id, i]))
@@ -1668,11 +1680,14 @@ function applySnapshot(next, { animate = true } = {}) {
       continue
     }
     if (st.deleted) st.deleted = false
+    // moved to another island, or a new type: the building is rebuilt there with the matching architecture
+    const rebuild = row.island_id !== st.island_id || String(row.type ?? '').trim().toLowerCase() !== String(st.type ?? '').trim().toLowerCase()
     for (const f of ['name', 'type', 'roof_color', 'occupied', 'island_id']) if (row[f] !== st[f]) {
       ch.buildingFields.push({ id, field: f, from: st[f], to: row[f] })
-      if (f === 'roof_color') tweenRoof(id, row[f], animate)
+      if (f === 'roof_color' && !rebuild) tweenRoof(id, row[f], animate)
     }
     Object.assign(st, row)
+    if (rebuild) { demolishBuilding(id); constructBuilding(row, { animate }); rebuilt.add(id) }
   }
   for (const row of next.buildings) if (!STATE.buildings.has(row.id)) { STATE.buildings.set(row.id, { ...row, virtual: true, deleted: false }); constructBuilding(row, { animate }); ch.buildingsAdded.push(row.id) }
   // residents -> lit windows
@@ -1687,11 +1702,14 @@ function applySnapshot(next, { animate = true } = {}) {
   for (const [id, L] of [...ENT.lanterns]) if (!L.dying && !nl.has(id)) { removeLantern(id); ch.lanternsRemoved.push(id) }
   for (const row of next.lanterns) {
     const L = ENT.lanterns.get(row.id)
-    if (!L || L.dying) { const n = createLantern(row, { animate }); if (n) { ch.lanternsAdded.push(row.id); if (animate) assignLight(n, true) } continue }
-    const moved = L.row.building_id !== row.building_id || L.row.island_id !== row.island_id
-    if (moved || L.row.brightness !== row.brightness || L.row.active !== row.active || L.row.color !== row.color) {
-      ch.lanternsChanged.push({ id: row.id, from: { ...L.row }, to: { ...row } })
-      if (moved) { removeLantern(row.id); const n = createLantern(row, { animate }); if (n && animate) assignLight(n, true) }
+    if (!L || L.dying) { const n = createLantern(row, { animate }); if (n) { UNPLACED.delete(row.id); ch.lanternsAdded.push(row.id); if (animate) assignLight(n, true) } else if (!L) noteUnplaced(row); continue }
+    // a rebuilt building (new island / new type) has new lantern slots: re-hang its lanterns
+    const rowMoved = L.row.building_id !== row.building_id || L.row.island_id !== row.island_id
+    const dataChanged = rowMoved || L.row.brightness !== row.brightness || L.row.active !== row.active || L.row.color !== row.color
+    const moved = rowMoved || rebuilt.has(row.building_id)
+    if (dataChanged || moved) {
+      if (dataChanged) ch.lanternsChanged.push({ id: row.id, from: { ...L.row }, to: { ...row } })
+      if (moved) { removeLantern(row.id); const n = createLantern(row, { animate }); if (n && animate) assignLight(n, true); if (!n) noteUnplaced(row) }
       else {
         if (L.row.color !== row.color) { const to = new THREE.Color(lightColor(row.color).hex); if (animate) { L.colFrom = L.col.clone(); L.colTo = to; L.colT = 0 } else { L.col.copy(to); L.colTo = null } }
         L.row = { ...row }; if (animate) assignLight(L, true)
@@ -1719,7 +1737,39 @@ function applySnapshot(next, { animate = true } = {}) {
 const MAPPED = ['islands', 'buildings', 'residents', 'lanterns', 'routes']
 const NOUN = { islands: 'ISLANDS', buildings: 'BUILDINGS', residents: 'RESIDENTS', lanterns: 'LANTERNS', routes: 'ROUTES' }
 const AGG = /\b(count|sum|avg|min|max|total|group_concat)\s*\(/i
-function cleanSQL(sql) { return sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim().replace(/;\s*$/, '') }
+// strip comments and squeeze whitespace — but never inside a string ('a--b' and 'two  spaces' stay as they are)
+function cleanSQL(sql) {
+  let out = '', i = 0
+  const space = () => { if (out && !out.endsWith(' ')) out += ' ' }
+  while (i < sql.length) {
+    const c = sql[i]
+    if (c === "'" || c === '"' || c === '`' || c === '[') {
+      const close = c === '[' ? ']' : c; let j = i + 1
+      while (j < sql.length && !(sql[j] === close && !(close !== ']' && sql[j + 1] === close))) j += sql[j] === close ? 2 : 1
+      out += sql.slice(i, j + 1); i = j + 1; continue
+    }
+    if (c === '-' && sql[i + 1] === '-') { const j = sql.indexOf('\n', i); i = j < 0 ? sql.length : j; space(); continue }
+    if (c === '/' && sql[i + 1] === '*') { const j = sql.indexOf('*/', i + 2); i = j < 0 ? sql.length : j + 2; space(); continue }
+    if (/\s/.test(c)) { space(); i++; continue }
+    out += c; i++
+  }
+  return out.trim().replace(/;\s*$/, '')
+}
+// split a select list / ORDER BY list on its top-level commas (not inside ( ) or strings)
+function splitTop(text) {
+  const out = []; let depth = 0, cur = '', q = null
+  for (const ch of text) {
+    if (q) { cur += ch; if (ch === q) q = null; continue }
+    if (ch === "'" || ch === '"') { q = ch; cur += ch; continue }
+    if (ch === '(') depth++; else if (ch === ')') depth--
+    if (ch === ',' && !depth) { out.push(cur.trim()); cur = ''; continue }
+    cur += ch
+  }
+  if (cur.trim()) out.push(cur.trim())
+  return out
+}
+// the companion query puts `shift` id columns in front of the user's list, so ORDER BY 2 must become ORDER BY 2 + shift
+const shiftOrderBy = (terms, shift) => terms.map(t => t.replace(/^(\d+)(?=\s*(?:asc|desc)?\s*$)/i, n => String(+n + shift)))
 function planQuery(sql) {
   const s = cleanSQL(sql); let m
   if (!s) return { kind: 'empty' }
@@ -1732,8 +1782,11 @@ function planQuery(sql) {
     const A = ta.toLowerCase(), B = tb.toLowerCase()
     if (!MAPPED.includes(A) || !MAPPED.includes(B) || AGG.test(list) || /\bgroup\s+by\b/i.test(s)) return { kind: 'unsupported', why: 'JOIN with aggregates' }
     const ra = aa || ta, rb = ab || tb
-    // ORDER BY only matters to the pairs when a LIMIT picks which rows survive
-    return { kind: 'join', A, B, ra, rb, k1, k2, left: /left/i.test(jt), companion: `SELECT ${ra}.id, ${rb}.id FROM ${ta}${aa ? ' ' + aa : ''} ${jt} ${tb}${ab ? ' ' + ab : ''} ON ${k1} = ${k2} ${where} ${limit ? order + ' ' + limit : ''}` }
+    // ORDER BY only matters to the pairs when a LIMIT picks which rows survive; the user's list rides along
+    // so ORDER BY can still name its aliases, and numbered terms skip the two id columns
+    const keep = !!(limit && order)
+    const orderBy = keep ? 'ORDER BY ' + shiftOrderBy(splitTop(order.replace(/^order\s+by\s+/i, '')), 2).join(', ') : ''
+    return { kind: 'join', A, B, ra, rb, k1, k2, left: /left/i.test(jt), companion: `SELECT ${ra}.id, ${rb}.id${keep ? ', ' + list : ''} FROM ${ta}${aa ? ' ' + aa : ''} ${jt} ${tb}${ab ? ' ' + ab : ''} ON ${k1} = ${k2} ${where} ${keep ? orderBy + ' ' + limit : ''}` }
   }
   const G = /^select\s+([\w.]+)\s*,\s*count\(\s*(?:\*|[\w.]+)\s*\)(?:\s+as\s+\w+)?\s+from\s+(\w+)(?:\s+(?:as\s+)?(?!(?:where|group)\b)(\w+))?\s*(where\s+.+?)?\s*group\s+by\s+([\w.]+)\s*(having\s+.+?)?\s*(order\s+by\s+.+?)?$/i
   if ((m = s.match(G))) {
@@ -1749,9 +1802,20 @@ function planQuery(sql) {
     if (!MAPPED.includes(T)) return { kind: 'unsupported', why: `table "${t}" has no 3D counterpart` }
     if (distinct || AGG.test(list) || /\bgroup\s+by\b/i.test(s)) return { kind: 'unsupported', why: 'aggregated / DISTINCT rows no longer map to single objects' }
     const ref = alias || t, kind = order ? 'order' : where ? 'where' : 'select'
-    const firstOrder = orderExpr.split(',')[0].replace(/\s+(asc|desc)\s*$/i, '').trim()
     const extra = list.trim() === '*' ? `, ${ref}.*` : `, ${list}`
-    return { kind, table: T, list, where, orderExpr: firstOrder, companion: `SELECT ${ref}.id AS __id${order ? `, ${firstOrder} AS __ord` : ''}${extra} FROM ${t}${alias ? ' ' + alias : ''} ${where} ${order} ${limit}` }
+    // ORDER BY may name a column alias (ORDER BY n) or a position (ORDER BY 2): resolve it to an expression for __ord
+    const items = list.trim() === '*' ? null : splitTop(list)
+    const aliasOf = new Map((items ?? []).map(it => it.match(/^(.+?)\s+as\s+"?(\w+)"?$/i)).filter(Boolean).map(a => [a[2].toLowerCase(), a[1]]))
+    const terms = order ? splitTop(orderExpr) : []
+    const firstOrder = (terms[0] ?? '').replace(/\s+(asc|desc)\s*$/i, '').trim()
+    let ordExpr = firstOrder, ordCol
+    if (/^\d+$/.test(firstOrder)) {
+      const it = items?.[+firstOrder - 1]
+      if (it) ordExpr = it.replace(/\s+as\s+"?\w+"?$/i, '')
+      else { ordExpr = 'NULL'; ordCol = +firstOrder + 1 }   // SELECT * … ORDER BY k: read the k-th table column from the row
+    } else if (aliasOf.has(firstOrder.toLowerCase())) ordExpr = aliasOf.get(firstOrder.toLowerCase())
+    const orderBy = order ? 'ORDER BY ' + shiftOrderBy(terms, 2).join(', ') : ''
+    return { kind, table: T, list, where, orderExpr: firstOrder, ordCol, companion: `SELECT ${ref}.id AS __id${order ? `, ${ordExpr} AS __ord` : ''}${extra} FROM ${t}${alias ? ' ' + alias : ''} ${where} ${orderBy} ${limit}` }
   }
   return { kind: 'unsupported', why: 'this query shape has no spatial mapping yet' }
 }
@@ -2058,7 +2122,7 @@ function visualize(plan, out) {
     if (plan.kind !== 'order') comp.rows.forEach(r => { const get = anchorOf[T]?.(r[0]); if (get) label(`viz:${T}:${r[0]}`, (plan.kind === 'where' ? '◆ ' : '') + (fieldsHtml(comp.columns, r, T, plan.list.trim() === '*').join('') || `#${r[0]}`), get) })
     if (plan.kind === 'where') { scanWave(); hud(`MATCHED ${NOUN[T]}: ${rowCount}`); focusEntities(T, [], 'readable') }
     else if (plan.kind === 'select') { hud(`${NOUN[T]} RETURNED: ${rowCount}`); focusEntities(T, ids, T === 'buildings' ? 'close' : 'readable') }
-    else { VIZ.ordName = plan.orderExpr; orderPath(T, ids, comp.rows.map(r => r[1])); hud(`ORDER BY ${plan.orderExpr.toUpperCase()} · ${rowCount} ${NOUN[T]}`); focusEntities(T, ids, 'aerial') }
+    else { VIZ.ordName = plan.orderExpr; orderPath(T, ids, comp.rows.map(r => r[plan.ordCol ?? 1])); hud(`ORDER BY ${plan.orderExpr.toUpperCase()} · ${rowCount} ${NOUN[T]}`); focusEntities(T, ids, 'aerial') }
     return { ...summary, ids }
   }
   if (plan.kind === 'join') {
@@ -2262,31 +2326,45 @@ async function runSQL(sql) {
   const wrote = out.res.results.some(r => r.changes !== undefined)
   lastResult = out.res
   const main = out.res.results.filter(r => r.columns.length).at(-1)
-  const changes = out.res.results.filter(r => r.changes !== undefined && /^\s*(insert|update|delete|replace)/i.test(cleanSQL(r.sql))).reduce((a, r) => a + r.changes, 0)
+  // rows changed by INSERT / UPDATE / DELETE / REPLACE (also … RETURNING and WITH … UPDATE): the worker marks them `write`
+  const writes = out.res.results.filter(r => r.write)
+  const changes = writes.reduce((a, r) => a + r.changes, 0)
+  const worldChanged = Object.values(ch).some(list => list.length)
+  // BEGIN without COMMIT: saving now would silently roll the transaction back, so wait for COMMIT / ROLLBACK
+  const txOpen = !!out.res.inTransaction
+  const txNote = () => { if (txOpen) $('status').insertAdjacentHTML('beforeend', ` · <span style="color:#ffcf8a"><b>TRANSACTION OPEN</b> — ยังไม่บันทึกลง ${DB_FILE} · รัน COMMIT เพื่อบันทึก หรือ ROLLBACK เพื่อยกเลิก</span>`) }
+  const unplacedNote = () => ch.unplaced.length ? ` · <span style="color:#f0a49a">lantern #${ch.unplaced.join(', #')} has no building_id / island_id — it is a row in the table but has nowhere to hang in the scene</span>` : ''
   if (!out.res.ok) {
     setStatus(`<b>SQL ERROR</b> · ${esc(out.res.error)}`, true)
-    narrate(ch)
-    if (wrote) saveDb()
+    narrate(ch); txNote()
+    if (wrote && !txOpen) saveDb()
     return { ok: false, error: out.res.error, plan: plan.kind }
   }
   let summary = { ok: true, plan: plan.kind, rows: main?.rows.length ?? 0, changes, ms: +out.ms.toFixed(2) }
-  if (plan.kind === 'mutation' || plan.kind === 'multi' || changes) {
+  if (plan.kind === 'mutation' || writes.length || worldChanged) {
     const n = narrate(ch)
     summary = { ...summary, lanternsAdded: ch.lanternsAdded, lanternsChanged: ch.lanternsChanged.map(c => c.id), lanternsRemoved: ch.lanternsRemoved, buildingFields: ch.buildingFields.length, buildingsDeleted: ch.buildingsDeleted, residents: ch.residents.length }
     const bad = ch.lanternsChanged.concat(ch.lanternsAdded.map(id => ({ to: ENT.lanterns.get(id)?.row ?? {} }))).filter(c => c.to.color != null && !lightColor(c.to.color).ok).map(c => c.to.color)
     const warn = bad.length ? ` · <span style="color:#f0a49a">unknown colour ${esc(bad[0])} — shown as warm (ลองใช้ red, blue, '#00e0ff')</span>` : ''
-    setStatus(`<b>${plan.verb?.toUpperCase() ?? 'SQL'}</b> · ${changes} row${changes === 1 ? '' : 's'} changed · ${out.ms.toFixed(1)} ms${n ? ` · ${n} world change${n === 1 ? '' : 's'}` : ' · nothing in the world needed to change'}${warn}`)
+    const verb = plan.verb ?? (writes.length ? cleanSQL(writes[0].sql).replace(/^with\b.*?\)\s*(?=insert|update|delete|replace)/i, '').split(' ')[0].toLowerCase() : null)
+    setStatus(`<b>${verb?.toUpperCase() ?? 'SQL'}</b> · ${changes} row${changes === 1 ? '' : 's'} changed · ${out.ms.toFixed(1)} ms${n ? ` · ${n} world change${n === 1 ? '' : 's'}` : ' · nothing in the world needed to change'}${warn}${unplacedNote()}`)
     if (main) showResult(main, 'RESULT')
     else showChangedRows(ch)
   } else if (['select', 'where', 'order', 'join', 'group'].includes(plan.kind)) {
     const v = visualize(plan, out); summary = { ...summary, ...v }
     setStatus(`<b>${plan.kind.toUpperCase()}</b> · ${summary.rows} row${summary.rows === 1 ? '' : 's'} · ${out.ms.toFixed(1)} ms${v.note ? ` · ${esc(v.note)}` : ''}`)
     showResult(main, 'RESULT ROWS · แถวที่ได้')
+  } else if (plan.kind === 'multi') {
+    // several SELECTs: nothing changed, the last result is the one shown
+    const n = out.res.results.length
+    setStatus(`<b>${n} STATEMENTS</b> · ${out.ms.toFixed(1)} ms — showing the result of the last one (${summary.rows} row${summary.rows === 1 ? '' : 's'}) · run one SELECT at a time to see it in 3D`)
+    showResult(main, `LAST RESULT · ผลลัพธ์ของคำสั่งสุดท้าย`)
   } else {
     setStatus(`Executed · ${summary.rows} row${summary.rows === 1 ? '' : 's'} · ${out.ms.toFixed(1)} ms — no 3D mapping for this query${plan.why ? ` (${esc(plan.why)})` : ''}, rows shown below`)
     showResult(main, 'RESULT ROWS · แถวที่ได้')
   }
-  if (wrote) saveDb()
+  txNote()
+  if (wrote && !txOpen) saveDb()
   return summary
 }
 function showResult(res, caption) {
@@ -2621,16 +2699,23 @@ function previewLab() {
 async function labTest(u, p, prot) {
   const r = prot ? await lab.loginProtected(u, p) : await lab.loginVulnerable(u, p)
   const granted = r.ok && r.rows.length > 0, injected = /['"]|--|;/.test(u + p), union = /\bunion\b/i.test(u + p)
+  // stacked query: a ; in the input ended the login SELECT and SQLite ran the next statement too (DROP, UPDATE …)
+  const stacked = !prot && (r.statements?.length ?? 0) > 1
   const secrets = new Set(r.secrets ?? []), isSecret = v => v != null && secrets.has(String(v))
   const leaked = r.ok ? r.rows.reduce((a, row) => a + row.filter(isSecret).length, 0) : 0
+  const extra = stacked ? r.statements.slice(1).map(s => s.trim().replace(/\s+/g, ' ')).join(' ; ') : ''
   let thai
-  if (!r.ok) thai = 'SQL ผิดรูปแบบ เพราะข้อความที่พิมพ์ไปทำลายโครงสร้างคำสั่ง นี่คือสัญญาณว่าคำสั่งถูกสร้างด้วยการต่อสตริง (ไม่ปลอดภัย)'
+  if (!r.ok && /no such table/i.test(r.error ?? '')) thai = `ตารางที่คำสั่ง login ต้องใช้ไม่มีอยู่แล้ว — ถูกลบไปโดย payload ก่อนหน้า (เช่น <code>'; DROP TABLE accounts; --</code>) ไม่ใช่เพราะข้อความที่พิมพ์ครั้งนี้ กด RESET LAB เพื่อสร้างตารางใหม่`
+  else if (!r.ok && prot) thai = 'ฐานข้อมูลตอบกลับเป็น error แต่ไม่ได้เกิดจากข้อความที่พิมพ์ เพราะในโหมด PROTECTED ค่าที่พิมพ์ถูกส่งเป็นพารามิเตอร์ ไม่เคยถูกอ่านเป็น SQL'
+  else if (!r.ok) thai = 'SQL ผิดรูปแบบ เพราะข้อความที่พิมพ์ไปทำลายโครงสร้างคำสั่ง นี่คือสัญญาณว่าคำสั่งถูกสร้างด้วยการต่อสตริง (ไม่ปลอดภัย)'
+  else if (stacked) thai = `เครื่องหมาย ; ปิดคำสั่ง login แล้วข้อความที่เหลือกลายเป็น <b>คำสั่ง SQL ใหม่ที่ถูกรันจริง</b>: <code>${esc(extra)}</code> — ประตูอาจยังปิด แต่ฐานข้อมูลถูกแก้ไปแล้ว (ถ้าเป็น DROP TABLE ตารางหายจริง กด RESET LAB เพื่อสร้างใหม่) โหมด PROTECTED ป้องกันได้เพราะ ; ในพารามิเตอร์เป็นแค่ตัวอักษร`
   else if (!prot && granted && union) thai = `UNION SELECT ต่อผลลัพธ์ของคำสั่งที่สองเข้าไปท้ายคำสั่ง login เดิม (จำนวนคอลัมน์ต้องเท่ากัน คือ 3 คอลัมน์) ข้อมูลจากคอลัมน์หรือตารางที่ไม่ควรถูกอ่านจึงโผล่ออกมาในผลลัพธ์ — ช่องสีแดงคือค่าลับ ${leaked} ค่าที่หลุดออกมา ทั้งที่หัวคอลัมน์ยังชื่อ username / role เหมือนเดิม`
-  else if (!prot && granted && injected) thai = "ข้อความที่พิมพ์มีเครื่องหมาย ' ไปปิดสตริงเอง แล้วต่อเงื่อนไขใหม่ (เช่น OR 1=1) ทำให้ WHERE เป็นจริงกับทุกแถว ส่วน -- ทำให้การตรวจรหัสผ่านกลายเป็นคอมเมนต์ ประตูจึงเปิดทั้งที่ไม่รู้รหัสผ่าน และได้รายชื่อบัญชีทุกบัญชีกลับมาด้วย (ตารางด้านล่าง และบนกระดานหลังประตู)"
+  else if (!prot && granted && injected && /\bor\b/i.test(u + p)) thai = `ข้อความที่พิมพ์มีเครื่องหมาย ' ไปปิดสตริงเอง แล้วต่อเงื่อนไขใหม่ (เช่น OR 1=1) ทำให้ WHERE เป็นจริงกับทุกแถว ส่วน -- ทำให้การตรวจรหัสผ่านกลายเป็นคอมเมนต์ ประตูจึงเปิดทั้งที่ไม่รู้รหัสผ่าน${r.rows.length > 1 ? ' และได้รายชื่อบัญชีทุกบัญชีกลับมาด้วย (ตารางด้านล่าง และบนกระดานหลังประตู)' : ''}`
+  else if (!prot && granted && injected) thai = `เครื่องหมาย ' ปิดสตริงชื่อผู้ใช้ แล้ว -- ทำให้ส่วน <code>AND password = …</code> กลายเป็นคอมเมนต์ SQLite จึงไม่ตรวจรหัสผ่านเลย — เข้าระบบเป็น ${esc(r.rows[0]?.[1])} ได้ทั้งที่ไม่รู้รหัสผ่าน`
   else if (prot && !granted && injected) thai = 'ค่าที่พิมพ์ถูกส่งเป็นพารามิเตอร์ (bound value) SQLite มองทั้งก้อนเป็นข้อความธรรมดา ไม่ใช่คำสั่ง จึงไม่มีผู้ใช้ชื่อนี้ ประตูไม่เปิด — นี่คือเหตุผลที่ prepared statement ป้องกัน SQL injection ได้'
   else if (granted) thai = 'ชื่อผู้ใช้และรหัสผ่านตรงกับบัญชีสมมติในฐานข้อมูลจริง จึงเข้าสู่ระบบได้ตามปกติ'
   else thai = 'ไม่พบบัญชีที่ตรงกับชื่อผู้ใช้และรหัสผ่านนี้ ประตูยังปิดอยู่'
-  return { ...r, granted, injected, union, leaked, isSecret, thai }
+  return { ...r, granted, injected: injected || stacked, union, stacked, leaked, isSecret, thai }
 }
 function leakTable(r, prot) {
   if (!r.ok) return ''
@@ -2644,12 +2729,12 @@ $('labRun').onclick = async () => {
   const r = await labTest(u, p, labProtected).finally(() => { $('labRun').disabled = false })
   previewLab()
   const v = $('labVerdict'); v.hidden = false
-  v.className = 'verdict ' + (!r.ok ? 'err' : r.granted ? 'ok' : 'no')
-  v.innerHTML = `<strong>${!r.ok ? 'SQL ERROR' : r.leaked ? 'ACCESS GRANTED · DATA LEAKED' : r.granted ? 'ACCESS GRANTED' : 'ACCESS DENIED'}</strong>
+  v.className = 'verdict ' + (!r.ok ? 'err' : r.stacked ? 'err' : r.granted ? 'ok' : 'no')
+  v.innerHTML = `<strong>${!r.ok ? 'SQL ERROR' : r.stacked ? `${r.granted ? 'ACCESS GRANTED' : 'ACCESS DENIED'} · EXTRA STATEMENT RAN` : r.leaked ? 'ACCESS GRANTED · DATA LEAKED' : r.granted ? 'ACCESS GRANTED' : 'ACCESS DENIED'}</strong>
     ${r.ok ? '' : `<div class="rows">${esc(r.error)}</div>`}${leakTable(r, labProtected)}<p>${r.thai}</p>`
   gate.want = r.granted ? 1 : 0
   drawBoard(r); board.want = r.granted ? 1 : .55
-  labLights.sec.color.set(!r.ok ? '#ffb347' : r.granted && r.injected ? '#ff5a3c' : r.granted ? '#ffc27a' : '#5fd6b8')
+  labLights.sec.color.set(!r.ok ? '#ffb347' : (r.granted && r.injected) || r.stacked ? '#ff5a3c' : r.granted ? '#ffc27a' : '#5fd6b8')
   labLights.sec.intensity = 9
   drawHolo(holo[labProtected ? 1 : 0], labProtected ? 'SELECT id, username, role FROM accounts WHERE username = ? AND password = ?   bound: ' + JSON.stringify([u, p]) : r.sql, !r.ok ? 'ERROR' : r.granted ? 'GATE OPEN' : 'GATE SHUT')
 }
