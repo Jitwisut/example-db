@@ -1,0 +1,27 @@
+export type AppRoute =
+  | { kind: 'home' }
+  | { kind: 'build'; slug?: string }
+  | { kind: 'visit_slug'; slug: string }
+  | { kind: 'visit_user'; username: string }
+  | { kind: 'explore' }
+
+export function parseRoute(pathname: string): AppRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  if (clean === '/') return { kind: 'home' }
+  if (clean === '/explore') return { kind: 'explore' }
+  if (clean === '/build') return { kind: 'build' }
+  const buildMatch = clean.match(/^\/build\/([^/]+)$/)
+  if (buildMatch) return { kind: 'build', slug: decodeURIComponent(buildMatch[1]) }
+  const visitMatch = clean.match(/^\/visit\/([^/]+)$/)
+  if (visitMatch) return { kind: 'visit_slug', slug: decodeURIComponent(visitMatch[1]) }
+  const userMatch = clean.match(/^\/@([^/]+)$/)
+  if (userMatch) return { kind: 'visit_user', username: decodeURIComponent(userMatch[1]) }
+  return { kind: 'home' }
+}
+
+export function navigateTo(path: string) {
+  if (window.location.pathname !== path) {
+    window.history.pushState({}, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+}

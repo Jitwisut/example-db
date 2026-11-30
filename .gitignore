@@ -17,3 +17,11 @@ tutorial_dump.sql
 # Local-only: editor/preview config and an old practice database
 .claude/
 example.db
+
+# Node / Vite build artifacts & local secrets
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+

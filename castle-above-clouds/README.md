@@ -1,38 +1,58 @@
-# Castle Above Clouds — SQL World
+# Castle Above Clouds — Phase 1 (Play & Share Online MVP)
 
-A single-file, real-time Three.js PBR scene: a floating castle-town above moonlit clouds whose buildings,
-lit windows, lanterns and routes are rows in a live SQLite database (sql.js / WebAssembly, in a worker).
+เว็บสร้างเกาะและปราสาทลอยฟ้า 3D แบบ Real-time PBR เหนือทะเลเมฆ โดยทุกเกาะ อาคาร ของตกแต่ง ตะเกียง ชาวเมือง และเส้นทาง ทำงานอยู่บนฐานข้อมูล **SQLite จริงในเบราว์เซอร์ (`sql.js` WebAssembly Worker)** พร้อมระบบล็อกอิน เซฟขึ้นคลาวด์ และแชร์ลิงก์ให้เพื่อนบินมาเยี่ยมชมและปล่อยโคมลอยอวยพรได้
 
-Run it from the repository root (needs Python 3 and an internet connection for the CDN libraries):
+## ฟีเจอร์หลักใน Phase 1
+
+- **Click-to-Build Free Placement:** คลิกวางอาคารปราสาท 11 แบบ (Great Keep, Spire Tower, Observatory หอดูดาวหมุนได้, Sky Windmill กังหันลม, Gatehouse, Castle Wall, Grand Hall, Town House, Cottage, Barn, Stall) และของตกแต่งแฟนซี 16 ชนิด (น้ำตกขอบเกาะ, ต้นซากุระ, ต้นไม้เรืองแสง, คริสตัลลอยฟ้า, สวนดอกไม้ & บ่อน้ำ, ต้นสน, น้ำพุเวทมนตร์, ซุ้มประตูโค้ง, สะพานโค้ง, เสาธง, กระถางคบเพลิง, รูปปั้นผู้พิทักษ์, เรือเหาะบินวน, บอลลูน, ฝูงนก, ฝูงหิ่งห้อย) พร้อม Ghost Preview หมุนทิศ (`R`) และย้าย/แก้ไขได้
+- **6 Dynamic Weather Presets:** คืนแสงจันทร์, รุ่งสางสีทอง, ยามสนธยา, พายุฝนฟ้าแลบ, แสงเหนือ (Aurora GLSL Shader), และหิมะโปรยเหนือเมฆ
+- **Secret Architect Rune Mode (`⌘K` / ปุ่ม `Rune SQL`):** คัมภีร์ SQL ลับสำหรับสายเทพ สั่งเปลี่ยนสีทั้งเกาะในคำสั่งเดียว ดูความสัมพันธ์ตารางแบบ 3D (**JOIN Isle**), Table Guide, Live SQL Ticker และส่งออกเป็น `.sql` หรือ `.db`
+- **Save, Share & Guest Lanterns:** รองรับ **Supabase (Auth + Postgres + RLS)** พร้อม **Local Mode Fallback** (ทำงานทันทีโดยไม่ต้องตั้งค่า env) แชร์ลิงก์ `/visit/:slug` หรือ `/@username` ให้เพื่อนบินชมเกาะและปล่อยโคมลอยอวยพรได้โดยไม่ต้องล็อกอิน
+- **Viral Tools:** ถ่ายโปสการ์ด 9:16 / 16:9 PNG, อัดคลิป Auto-Reel 8 วิ (WebM), และเล่น **SQL Creation Time-Lapse Replay** ย้อนหลังตั้งแต่คำสั่งแรก
+
+---
+
+## วิธีรันในเครื่อง (Development)
+
+```bash
+cd castle-above-clouds
+npm install
+npm run dev
+```
+
+เปิดเบราว์เซอร์ที่ `http://localhost:5180` (ทำงานใน **Local Mode** ทันที — มี 1-Click Quick Sign-In และเกาะตัวอย่างให้ลองเยี่ยมชมในหน้า Explore)
+
+### คำสั่งอื่น ๆ
+
+```bash
+npm run typecheck   # ตรวจชนิดข้อมูล TypeScript
+npm test            # รันชุดทดสอบอัตโนมัติ (Vitest)
+npm run build       # สร้างไฟล์ production ใน dist/
+```
+
+หากต้องการเสิร์ฟไฟล์หลัง build ด้วยสคริปต์ Python เดิมจากโฟลเดอร์บน:
 
 ```bash
 python3 dev.py
 ```
 
-On Windows use `py dev.py`. It serves this folder on http://127.0.0.1:5180 (or the next free port) and opens your browser; Ctrl+C stops it.
+---
 
-## The database file: `castle.db`
+## การเชื่อมต่อ Supabase สำหรับเปิดเว็บออนไลน์จริง
 
-The world's five tables live in the SQLite file **`castle-above-clouds/castle.db`**. Open it with any SQLite tool:
+1. สร้างโปรเจกต์ฟรีที่ [Supabase](https://supabase.com)
+2. นำไฟล์ [supabase/migrations/001_phase1_init.sql](supabase/migrations/001_phase1_init.sql) ไปรันใน SQL Editor ของ Supabase (สร้างตาราง `profiles`, `worlds`, `guest_lanterns` + Row Level Security + RPC)
+3. คัดลอก `.env.example` เป็น `.env` แล้วใส่ค่าของโปรเจกต์:
 
 ```bash
-sqlite3 castle-above-clouds/castle.db ".tables"
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_ANON_KEY=YOUR_ANON_KEY
 ```
 
-- On load the page reads `castle.db` into SQLite (sql.js). If the file is missing, the page builds it from the seed data and saves it.
-- After every INSERT / UPDATE / DELETE the page writes the whole database back to `castle.db` (`PUT /castle.db`, handled by `dev.py`). The status line shows `saved to castle.db`. Changes survive a reload.
-- **RESET** puts the seed data back and overwrites `castle.db` with it.
-- If you edit `castle.db` in another tool while the page is open, reload the page first. Otherwise the page's next save overwrites your edits.
-- Saving needs `dev.py`. A plain static server (e.g. `python3 -m http.server`) can only read the file, and the status line says `not saved`.
-- If `castle.db` is not a valid SQLite file, the page shows the seed data and leaves the file untouched.
-- The SQL injection lab uses its own database (`accounts`, `vault`), which stays in memory and is not saved. `?selftest` neither reads nor writes `castle.db`.
+4. รีสตาร์ต `npm run dev` หรือ deploy โฟลเดอร์ `dist/` ขึ้น Vercel / Netlify / Cloudflare Pages
 
-- `EXPLORE SQL` opens the command dock: SELECT · WHERE · ORDER BY · JOIN · GROUP BY · INSERT · UPDATE · DELETE · LIGHT COLOR · SQL INJECTION LAB.
-- `TABLE GUIDE · คู่มือตาราง` lists the five tables (live columns, row counts, what each looks like in the scene) and, per building, its rows in `buildings`, `residents` and `lanterns`.
-- `lanterns.color` sets each lamp's light colour: `UPDATE lanterns SET color = 'blue' WHERE id = 3;` — English or Thai names (red, แดง …), any CSS colour, or `#hex`. Unknown values fall back to warm with a warning. The bulb button (bottom left) tags every data lantern with its id and colour.
-- Every visual response comes from real query results; mapping queries return the ids of the rows involved.
-- JOIN raises a temporary **JOIN Isle** above the castle: rows of the FROM table on the left, the JOIN table on the right, one coloured bridge per result row, `NULL` boxes for LEFT JOIN rows without a match. Four example chips cover INNER and LEFT JOINs.
-- The injection lab shows the rows each payload returns, in the panel and on a records board behind the gate; secret values (passwords, vault) are flagged red. Payloads: `OR 1=1` bypass, `UNION` password dump, `UNION` read of the `vault` table.
-- `sql/` holds every SQL statement the site uses, one commented file per button, for presenting — see `sql/README.md`.
-- `js/sql/` is all the code that talks to SQLite: `database.js` (what the page calls), `queries.js` (every built-in query), `sql-worker.js` (sql.js in a Web Worker). The town is created from `sql/00_schema.sql` + `sql/01_seed_data.sql`; `?selftest` checks that seed still matches the 3D world.
-- `?selftest` runs every example plus the injection cases and prints the results; `?instant` skips the opening flight.
+---
+
+## เวอร์ชันคลาสสิกเดิม (Legacy Demo + SQL Injection Lab)
+
+ไฟล์เดโม SQL ต้นฉบับและห้องทดลอง SQL Injection Lab ในหอคอย Moon Tower ถูกสำรองไว้ครบถ้วนที่ `/legacy/classic.html` (เปิดได้จากปุ่ม **Classic Lab** ในโหมด `Rune SQL`)
