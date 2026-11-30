@@ -1,7 +1,7 @@
 import type { BuildingType, DecorationKind, PlacementSpec } from '../sql/types'
 
 export interface CatalogItem extends PlacementSpec {
-  group: 'buildings' | 'nature' | 'castle_decor' | 'living' | 'lights'
+  group: 'buildings' | 'nature' | 'castle_decor' | 'living' | 'legendary' | 'lights'
   footprint: number
   description: string
 }
@@ -333,11 +333,65 @@ export const LIGHT_CATALOG: CatalogItem[] = [
   },
 ]
 
+export const LEGENDARY_CATALOG: CatalogItem[] = [
+  {
+    category: 'decoration',
+    group: 'legendary',
+    kind: 'floating_obelisk' satisfies DecorationKind,
+    label: 'Rune Obelisk',
+    thaiLabel: 'เสาหินรูนลอยฟ้า ✨',
+    defaultColor: 'cyan',
+    defaultScale: 1.0,
+    footprint: 0.9,
+    lockedKey: 'decor:floating_obelisk',
+    description: 'เสาหินโบราณลอยแยก 3 ท่อนพร้อมแกนคริสตัลหมุนเรืองแสง (ปลดล็อกจากร้าน Stardust)',
+  },
+  {
+    category: 'decoration',
+    group: 'legendary',
+    kind: 'rune_ring' satisfies DecorationKind,
+    label: 'Arcane Rune Ring',
+    thaiLabel: 'วงแหวนรูนรอบเกาะ ✨',
+    defaultColor: 'gold',
+    defaultScale: 1.0,
+    footprint: 1.0,
+    airborne: true,
+    lockedKey: 'decor:rune_ring',
+    description: 'วงแหวนเวทมนตร์ 2 ชั้นหมุนสวนทางโอบล้อมเกาะ (ปลดล็อกจากร้าน Stardust)',
+  },
+  {
+    category: 'decoration',
+    group: 'legendary',
+    kind: 'sky_beacon' satisfies DecorationKind,
+    label: 'Sky Beacon',
+    thaiLabel: 'ประภาคารลำแสง ✨',
+    defaultColor: 'gold',
+    defaultScale: 1.0,
+    footprint: 1.25,
+    lockedKey: 'decor:sky_beacon',
+    description: 'ประภาคารทองเหลืองยิงลำแสงแนวตั้งพุ่งทะลุเมฆ (ปลดล็อกจากร้าน Stardust)',
+  },
+  {
+    category: 'decoration',
+    group: 'legendary',
+    kind: 'sky_dragon' satisfies DecorationKind,
+    label: 'Astral Dragon',
+    thaiLabel: 'มังกรลอยฟ้า ✨',
+    defaultColor: 'purple',
+    defaultScale: 1.0,
+    footprint: 1.0,
+    airborne: true,
+    lockedKey: 'decor:sky_dragon',
+    description: 'มังกรแฟนตาซีกระพือปีกบินวนรอบปราสาทพร้อมเกล็ดเรืองแสง (ปลดล็อกจากร้าน Stardust)',
+  },
+]
+
 export const ALL_CATALOG_ITEMS: CatalogItem[] = [
   ...BUILDING_CATALOG,
   ...NATURE_CATALOG,
   ...CASTLE_DECOR_CATALOG,
   ...LIVING_CATALOG,
+  ...LEGENDARY_CATALOG,
   ...LIGHT_CATALOG,
 ]
 

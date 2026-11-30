@@ -1,5 +1,6 @@
 import { Flame, Lightbulb, Move, RotateCw, Trash2, UserPlus, X } from 'lucide-react'
 import { useState } from 'react'
+import { isItemUnlocked } from '../domain/cosmetics'
 import { COLOR_PALETTE, ROOF_PALETTE, lightColor } from '../engine/colors'
 import type { EntitySelection, GuestLantern, WorldSnapshot } from '../sql/types'
 
@@ -9,6 +10,8 @@ interface InspectorPopoverProps {
   snapshot: WorldSnapshot | null
   readOnly: boolean
   canDeleteGuestLantern: boolean
+  unlockedItems: readonly string[]
+  onOpenShop: () => void
   onClose: () => void
   onStartMove: (sel: EntitySelection) => void
   onRotateEntity: (sel: EntitySelection, deltaRad: number) => void
@@ -115,15 +118,18 @@ export function InspectorPopover(props: InspectorPopoverProps) {
             <div>
               <label className="field-label">สีหลังคา ({b.roof_color})</label>
               <div className="swatch-row">
-                {ROOF_PALETTE.map((c) => (
-                  <button
-                    key={c.id}
-                    className={`swatch-btn ${b.roof_color === c.id ? 'active' : ''}`}
-                    style={{ '--c': c.hex } as React.CSSProperties}
-                    title={c.label}
-                    onClick={() => props.onChangeBuildingRoof(b.id, c.id)}
-                  />
-                ))}
+                {ROOF_PALETTE.map((c) => {
+                  const unlocked = isItemUnlocked(c.lockedKey, props.unlockedItems)
+                  return (
+                    <button
+                      key={c.id}
+                      className={`swatch-btn ${b.roof_color === c.id ? 'active' : ''}`}
+                      style={{ '--c': c.hex, opacity: unlocked ? 1 : 0.38 } as React.CSSProperties}
+                      title={unlocked ? c.label : `${c.label} (ปลดล็อกในร้าน Stardust)`}
+                      onClick={() => (unlocked ? props.onChangeBuildingRoof(b.id, c.id) : props.onOpenShop())}
+                    />
+                  )
+                })}
               </div>
             </div>
 

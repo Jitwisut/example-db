@@ -66,4 +66,71 @@ describe('LocalRepository (Auth, Publish, Visit, Guest Lanterns)', () => {
     await repo.deleteGuestLantern(saved.id, lantern.id)
     expect(await repo.listGuestLanterns(saved.id)).toHaveLength(0)
   })
+
+  it('runs the complete Phase 2 Shared Sky, Build-Off, Blind 1v1 Duel, Stardust Shop, and Admin lifecycle', async () => {
+    const repo = new LocalRepository()
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    // 16 rich castles seeded on Shared Sky
+    const skyWorlds = await repo.listSharedSkyWorlds(30)
+    expect(skyWorlds.length).toBeGreaterThanOrEqual(16)
+    expect(skyWorlds[0].elo_rating).toBeGreaterThanOrEqual(skyWorlds[1].elo_rating)
+
+    // Sign in with 1-click Dev Admin account (starts with 120 Stardust)
+    const session = await repo.signInWithGoogle()
+    expect(session.profile.stardust).toBe(120)
+    expect(session.profile.is_admin).toBe(true)
+
+    // Save & submit castle into Active Weekly Build-Off (+50 Stardust)
+    const active = await repo.getActiveChallenge()
+    expect(active).not.toBeNull()
+
+    const myWorld = await repo.saveWorld({
+      slug: 'aurora-challenger',
+      title: 'Aurora Challenger',
+      snapshot: snap,
+      actionLog: [],
+      isPublic: true,
+    })
+    const { entry, stardustAwarded } = await repo.submitChallengeEntry(active!.id, myWorld.id)
+    expect(entry.world_id).toBe(myWorld.id)
+    expect(stardustAwarded).toBe(50)
+
+    // Get Blind 1v1 Duel matchup — must NEVER include user's own castle!
+    const matchup = await repo.getNextDuelMatchup(active!.id)
+    expect(matchup).not.toBeNull()
+    expect(matchup!.entryA.owner_id).not.toBe(session.userId)
+    expect(matchup!.entryB.owner_id).not.toBe(session.userId)
+
+    // Cast vote -> Elo updates & +15 Stardust awarded
+    const voteRes = await repo.castDuelVote(active!.id, matchup!.entryA.id, matchup!.entryB.id)
+    expect(voteRes.winnerEloAfter).toBeGreaterThan(voteRes.winnerEloBefore)
+    expect(voteRes.loserEloAfter).toBeLessThan(voteRes.loserEloBefore)
+    expect(voteRes.stardustAwarded).toBe(15)
+    expect(voteRes.newStardustBalance).toBe(185) // 120 + 50 + 15
+
+    // Unlock a Rare cosmetic (60 Stardust) -> balance becomes 125
+    const unlocked = await repo.unlockCosmetic('decor:floating_obelisk')
+    expect(unlocked.stardust).toBe(125)
+    expect(unlocked.unlocked_items).toContain('decor:floating_obelisk')
+
+    // Admin creates a new challenge and finalizes the current one
+    const created = await repo.createChallenge({
+      slug: 'storm-fortress-week-2',
+      title: 'Stormwatch Fortress',
+      thai_title: 'ป้อมปราการฝ่าพายุ',
+      theme_prompt: 'สร้างป้อมปราการฝ่าพายุ',
+      recommended_weather: 'storm',
+      budget: { maxIslands: 3, maxBuildings: 16, maxDecorations: 22, maxLanterns: 16 },
+      durationDays: 7,
+    })
+    expect(created.status).toBe('active')
+
+    const fin = await repo.finalizeChallenge(active!.id)
+    expect(fin.challenge.status).toBe('completed')
+    expect(fin.top3).toHaveLength(3)
+  })
 })

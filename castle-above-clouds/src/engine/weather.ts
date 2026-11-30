@@ -33,6 +33,8 @@ export interface WeatherMeta {
   windSpeed: number
   bloomStrength: number
   exposure: number
+  eclipseStrength?: number
+  lockedKey?: string
 }
 
 export const WEATHER_PRESETS: Record<WeatherPreset, WeatherMeta> = {
@@ -216,6 +218,38 @@ export const WEATHER_PRESETS: Record<WeatherPreset, WeatherMeta> = {
     bloomStrength: 0.52,
     exposure: 1.12,
   },
+  eclipse: {
+    id: 'eclipse',
+    label: 'Solar Eclipse',
+    thaiLabel: 'สุริยุปราคา ✨',
+    skyTop: '#03020a',
+    skyMid: '#18091a',
+    skyHorizon: '#591c1e',
+    fogColor: '#260d16',
+    fogDensity: 0.0108,
+    keyColor: '#ff9052',
+    keyIntensity: 2.2,
+    hemiSky: '#a84438',
+    hemiGround: '#120810',
+    hemiIntensity: 0.65,
+    fillColor: '#7a3ec4',
+    fillIntensity: 0.8,
+    celestialPos: [-0.34, 0.24, -0.9],
+    celestialColor: '#0c0810',
+    celestialHalo: '#ff6428',
+    celestialScale: 1.18,
+    cloudTint: '#7a3b42',
+    starOpacity: 0.9,
+    auroraStrength: 0.15,
+    rainOpacity: 0,
+    snowOpacity: 0,
+    snowGround: 0,
+    windSpeed: 1.45,
+    bloomStrength: 0.82,
+    exposure: 1.24,
+    eclipseStrength: 1.0,
+    lockedKey: 'weather:eclipse',
+  },
 }
 
 export const WEATHER_LIST: WeatherMeta[] = [
@@ -225,12 +259,15 @@ export const WEATHER_LIST: WeatherMeta[] = [
   WEATHER_PRESETS.storm,
   WEATHER_PRESETS.aurora,
   WEATHER_PRESETS.snow,
+  WEATHER_PRESETS.eclipse,
 ]
 
 export class WeatherSystem {
   readonly sky: THREE.Mesh
   readonly moon: THREE.Mesh
   readonly moonHalo: THREE.Sprite
+  private eclipseCorona: THREE.Mesh
+  private eclipseCoronaMat: THREE.MeshBasicMaterial
   readonly keyLight: THREE.DirectionalLight
   readonly hemiLight: THREE.HemisphereLight
   readonly fillLight: THREE.DirectionalLight
@@ -425,6 +462,22 @@ export class WeatherSystem {
     this.moonHalo.position.copy(this.moon.position)
     scene.add(this.moonHalo)
 
+    // Glowing solar eclipse corona ring around celestial body
+    this.eclipseCoronaMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.4, 0.95, 0.38),
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+    this.eclipseCorona = new THREE.Mesh(new THREE.RingGeometry(19.5, 25.5, 64), this.eclipseCoronaMat)
+    this.eclipseCorona.position.copy(this.moon.position)
+    this.eclipseCorona.visible = false
+    scene.add(this.eclipseCorona)
+
     // Lights
     this.keyLight = new THREE.DirectionalLight(p.keyColor, p.keyIntensity)
     this.keyLight.position.set(-24, 30, -36)
@@ -561,6 +614,14 @@ export class WeatherSystem {
     this.skyUniforms.moonDir.value.lerp(this.tmpVec, k).normalize()
     this.moon.position.copy(this.skyUniforms.moonDir.value).multiplyScalar(330)
     this.moonHalo.position.copy(this.moon.position)
+    this.eclipseCorona.position.copy(this.moon.position)
+    this.eclipseCorona.lookAt(0, 0, 0)
+    const targetEclipse = t.eclipseStrength ?? 0
+    this.eclipseCoronaMat.opacity += (targetEclipse * 0.92 - this.eclipseCoronaMat.opacity) * k
+    this.eclipseCorona.visible = this.eclipseCoronaMat.opacity > 0.02
+    if (this.eclipseCorona.visible) {
+      this.eclipseCorona.scale.setScalar(1.0 + Math.sin(elapsed * 2.2) * 0.03)
+    }
     this.moon.scale.setScalar(
       this.moon.scale.x + (t.celestialScale - this.moon.scale.x) * k,
     )

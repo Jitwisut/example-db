@@ -5,21 +5,22 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { QueryPlan } from '../sql/queryPlanner'
-import type {
-  BuildingRow,
-  DecorationRow,
-  EntitySelection,
-  GuestLantern,
-  IslandRow,
-  LanternRow,
-  MappedTable,
-  QueryResult,
-  RouteRow,
-  WeatherPreset,
-  WorldSnapshot,
+import {
+  type BuildingRow,
+  type DecorationRow,
+  type EntitySelection,
+  type GuestLantern,
+  type IslandRow,
+  type LanternRow,
+  type MappedTable,
+  type QueryResult,
+  type RouteRow,
+  type SkyNode,
+  type WeatherPreset,
+  type WorldSnapshot,
 } from '../sql/types'
 import { type AnimatedFlag, buildBuildingMesh } from './builders/buildings'
-import { buildDecorationMesh } from './builders/decorations'
+import { buildChampionCrownMesh, buildDecorationMesh } from './builders/decorations'
 import {
   type IslandEntity,
   buildIslandEntity,
@@ -32,9 +33,11 @@ import {
 import { type DataLanternEntity, GuestLanternSystem, makeLanternMesh } from './builders/lanterns'
 import { type CatalogItem, findCatalogItem } from './catalog'
 import { lightColor, roofHex } from './colors'
-import { altY, box, mesh } from './geometry'
+import { DUEL_OFFSET_X, DuelSceneManager } from './duelScene'
+import { altY, mesh } from './geometry'
 import { type MaterialBundle, createMaterials } from './materials'
 import { clamp01, ease, mulberry32, noise3 } from './noise'
+import { SharedSkyManager } from './sharedSky'
 import { type TextureBundle, createTextures } from './textures'
 import { WeatherSystem } from './weather'
 import { type PostcardOptions, recordCanvasReel, renderPostcardDataUrl, renderThumbnailDataUrl } from './capture'
@@ -105,6 +108,7 @@ export interface PlacementCommitPayload {
 export interface SceneCallbacks {
   onSelectEntity?: (selection: EntitySelection | null) => void
   onSelectGuestLantern?: (lantern: GuestLantern | null) => void
+  onSelectSkyNode?: (node: SkyNode | null) => void
   onCommitPlacement?: (payload: PlacementCommitPayload) => void
   onPlacementStateChange?: (active: boolean) => void
 }
@@ -131,6 +135,11 @@ export class CastleSceneController {
   private mats: MaterialBundle
   private weather: WeatherSystem
   private guestLanterns: GuestLanternSystem
+  private sharedSky: SharedSkyManager
+  private duelScene: DuelSceneManager
+  private singleRoot = new THREE.Group()
+  private championCrown: THREE.Group | null = null
+  private sceneMode: 'single' | 'shared_sky' | 'duel' = 'single'
 
   private islands = new Map<number, IslandEntity>()
   private buildings = new Map<number, BuildingEntity>()
@@ -250,7 +259,10 @@ export class CastleSceneController {
     this.TEX = createTextures()
     this.mats = createMaterials(this.TEX)
     this.weather = new WeatherSystem(this.scene, this.renderer, this.bloom, this.mats, this.TEX)
-    this.guestLanterns = new GuestLanternSystem(this.scene, this.TEX)
+    this.scene.add(this.singleRoot)
+    this.guestLanterns = new GuestLanternSystem(this.singleRoot as unknown as THREE.Scene, this.TEX)
+    this.sharedSky = new SharedSkyManager(this.scene, this.mats, this.TEX)
+    this.duelScene = new DuelSceneManager(this.scene, this.mats, this.TEX)
 
     // Light pool for active data lanterns
     for (let i = 0; i < 8; i++) {
@@ -294,7 +306,7 @@ export class CastleSceneController {
     )
     this.selectionRing.rotation.x = -Math.PI / 2
     this.selectionRing.visible = false
-    this.scene.add(this.selectionRing)
+    this.singleRoot.add(this.selectionRing)
 
     this.bindEvents()
     this.rafId = requestAnimationFrame(this.frame)
@@ -352,9 +364,24 @@ export class CastleSceneController {
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
-    if (this.placingItem) {
+    if (this.placingItem && this.sceneMode === 'single') {
       this.updateGhostAtRay()
       this.canvas.style.cursor = this.ghostValid ? 'crosshair' : 'not-allowed'
+      return
+    }
+
+    if (this.sharedSky.root.visible) {
+      const skyHit = this.raycaster.intersectObjects(this.sharedSky.pickables, false)[0]
+      if (skyHit) {
+        this.hoverBuildingId = null
+        this.canvas.style.cursor = 'pointer'
+        return
+      }
+    }
+
+    if (this.sceneMode !== 'single') {
+      this.hoverBuildingId = null
+      this.canvas.style.cursor = ''
       return
     }
 
@@ -380,7 +407,7 @@ export class CastleSceneController {
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
-    if (this.placingItem) {
+    if (this.placingItem && this.sceneMode === 'single') {
       this.updateGhostAtRay()
       if (this.ghostValid && this.ghostTarget) {
         this.callbacks.onCommitPlacement?.({
@@ -400,6 +427,27 @@ export class CastleSceneController {
       }
       return
     }
+
+    if (this.sharedSky.root.visible) {
+      const skyHit = this.raycaster.intersectObjects(this.sharedSky.pickables, false)[0]
+      if (skyHit) {
+        const wid = skyHit.object.userData.skyWorldId as string
+        const item = this.sharedSky.items.get(wid)
+        if (item) {
+          this.interruptCamera()
+          if (this.sceneMode === 'shared_sky') {
+            this.focusSkyNode(wid)
+          }
+          this.callbacks.onSelectSkyNode?.(item.node)
+          return
+        }
+      } else if (this.sceneMode === 'shared_sky') {
+        this.callbacks.onSelectSkyNode?.(null)
+        return
+      }
+    }
+
+    if (this.sceneMode !== 'single') return
 
     const guestHit = this.raycaster.intersectObjects(this.guestLanterns.pickables, false)[0]
     if (guestHit) {
@@ -674,7 +722,7 @@ export class CastleSceneController {
             : findFreeIslandSpot(row.id, [...this.islands.values()], Number(row.radius) || 5.2)
         const ent = buildIslandEntity(row, pos, this.mats, animate)
         this.islands.set(row.id, ent)
-        this.scene.add(ent.group)
+        this.singleRoot.add(ent.group)
         this.pickables.push(ent.proxy)
       }
     }
@@ -805,7 +853,7 @@ export class CastleSceneController {
     for (const [id, R] of [...this.routes]) {
       const next = nextRoutes.get(id)
       if (!next || next.from_island_id !== R.row.from_island_id || next.to_island_id !== R.row.to_island_id) {
-        this.scene.remove(R.dots)
+        this.singleRoot.remove(R.dots)
         R.dots.geometry.dispose()
         ;(R.dots.material as THREE.Material).dispose()
         this.routes.delete(id)
@@ -828,7 +876,7 @@ export class CastleSceneController {
     for (const [bid, b] of [...this.buildings]) if (b.islandId === id) this.removeBuildingEntity(bid, false)
     for (const [did, d] of [...this.decorations]) if (d.islandId === id) this.removeDecorationEntity(did, false)
     for (const [lid, l] of [...this.lanterns]) if (l.island === ent.group) this.removeLanternEntity(lid, true)
-    this.scene.remove(ent.group)
+    this.singleRoot.remove(ent.group)
     this.islands.delete(id)
     const idx = this.pickables.indexOf(ent.proxy)
     if (idx >= 0) this.pickables.splice(idx, 1)
@@ -873,12 +921,16 @@ export class CastleSceneController {
   private tweenRoof(buildingId: number, color: string, animate: boolean) {
     const m = this.roofMats.get(buildingId)
     if (!m) return
-    const to = new THREE.Color(roofHex(color))
-    if (!animate) {
-      m.color.copy(to)
+    const key = String(color ?? '').trim().toLowerCase()
+    if (key === 'crystal' || key === 'aurora_roof' || !animate) {
+      this.mats.updateRoofMaterial(m, color)
       return
     }
-    this.roofTweens.push({ m, from: m.color.clone(), to, t: 0 })
+    const from = m.color.clone()
+    this.mats.updateRoofMaterial(m, color)
+    const to = new THREE.Color(roofHex(color))
+    m.color.copy(from)
+    this.roofTweens.push({ m, from, to, t: 0 })
   }
 
   private createBuildingEntity(row: BuildingRow, animate: boolean) {
@@ -1250,8 +1302,137 @@ export class CastleSceneController {
         blending: THREE.AdditiveBlending,
       }),
     )
-    this.scene.add(dots)
+    this.singleRoot.add(dots)
     this.routes.set(row.id, { id: row.id, row: { ...row }, dots, anchor: curve.getPoint(0.5) })
+  }
+
+  // ==================== PHASE 2: SHARED SKY & CLOUD DUEL MODES ====================
+
+  enterSingleMode(crownHorizonTop3: SkyNode[] = []) {
+    this.sceneMode = 'single'
+    this.duelScene.clear()
+    this.clearLabels('sky:')
+    this.clearLabels('duel:')
+    this.singleRoot.visible = true
+    this.controls.maxDistance = 95
+    if (crownHorizonTop3.length) this.sharedSky.loadCrownHorizon(crownHorizonTop3)
+    else this.sharedSky.clear()
+    this.refreshLampTags()
+  }
+
+  setCrownHorizon(top3: SkyNode[]) {
+    if (this.sceneMode !== 'single') return
+    if (top3.length) this.sharedSky.loadCrownHorizon(top3)
+    else this.sharedSky.clear()
+  }
+
+  setChampionCrown(rank: number | null | undefined) {
+    if (this.championCrown) {
+      this.singleRoot.remove(this.championCrown)
+      this.championCrown = null
+    }
+    if (!rank || rank < 1 || rank > 3) return
+    const crown = buildChampionCrownMesh(rank, this.TEX)
+    crown.position.set(0, 15.8, -1.2)
+    crown.scale.setScalar(1.35)
+    this.singleRoot.add(crown)
+    this.championCrown = crown
+  }
+
+  enterSharedSkyMode(nodes: SkyNode[]) {
+    this.sceneMode = 'shared_sky'
+    this.cancelPlacement(false)
+    this.clearSqlViz()
+    this.clearLabels()
+    this.duelScene.clear()
+    this.singleRoot.visible = false
+    this.weather.setPreset('moonlit')
+    this.controls.maxDistance = 180
+    this.sharedSky.loadArchipelago(nodes)
+
+    // Floating rank badges for Top 10 Crown Sky + notable islands
+    for (const node of nodes.slice(0, 15)) {
+      const wid = node.world.id
+      const isCrown = node.tier === 'crown'
+      const badge = isCrown ? `👑 #${node.rank}` : `#${node.rank}`
+      this.setLabel(
+        `sky:${wid}`,
+        `${badge} ${this.esc(node.world.title)}<small>${node.skyAltitude} m · ${node.elo} Elo</small>`,
+        (v) => {
+          const it = this.sharedSky.items.get(wid)
+          return it ? v.set(it.group.position.x, it.group.position.y + (isCrown ? 9.5 : 7.0), it.group.position.z) : null
+        },
+        isCrown ? 'rank' : '',
+      )
+    }
+
+    this.flyTo(new THREE.Vector3(0, 34, 88), new THREE.Vector3(0, 14, 0), 1.6)
+  }
+
+  focusSkyNode(worldId: string) {
+    const it = this.sharedSky.items.get(worldId)
+    if (!it) return
+    const c = it.group.position.clone().add(new THREE.Vector3(0, 2.5, 0))
+    const dir = this.camera.position.clone().sub(c).setY(0)
+    if (dir.lengthSq() < 1) dir.set(0, 0, 1)
+    dir.normalize()
+    const pos = c.clone().addScaledVector(dir, 22).add(new THREE.Vector3(0, 8.5, 0))
+    this.flyTo(pos, c, 1.35)
+  }
+
+  focusCrownRing() {
+    this.flyTo(new THREE.Vector3(0, 34, 58), new THREE.Vector3(0, 20, -2), 1.5)
+  }
+
+  focusAllSky() {
+    this.flyTo(new THREE.Vector3(0, 44, 112), new THREE.Vector3(0, 10, 0), 1.6)
+  }
+
+  enterDuelMode(
+    snapA: WorldSnapshot,
+    snapB: WorldSnapshot,
+    weather: WeatherPreset,
+    labels: { a: string; b: string } = { a: 'CONTENDER A', b: 'CONTENDER B' },
+  ) {
+    this.sceneMode = 'duel'
+    this.cancelPlacement(false)
+    this.clearSqlViz()
+    this.clearLabels()
+    this.sharedSky.clear()
+    this.singleRoot.visible = false
+    this.controls.maxDistance = 120
+    this.weather.setPreset(weather)
+    this.duelScene.loadPair(snapA, snapB)
+
+    this.setLabel(
+      'duel:A',
+      `⚔️ ${this.esc(labels.a)}`,
+      (v) => v.set(-DUEL_OFFSET_X, 11.5, 0),
+      'rank',
+    )
+    this.setLabel(
+      'duel:B',
+      `⚔️ ${this.esc(labels.b)}`,
+      (v) => v.set(DUEL_OFFSET_X, 11.5, 0),
+      'rank',
+    )
+
+    this.focusDuelSide('A', 0.9)
+  }
+
+  updateDuelLabels(labelA: string, labelB: string) {
+    this.setLabel('duel:A', `👑 ${this.esc(labelA)}`, (v) => v.set(-DUEL_OFFSET_X, 11.5, 0), 'rank')
+    this.setLabel('duel:B', `🏰 ${this.esc(labelB)}`, (v) => v.set(DUEL_OFFSET_X, 11.5, 0), 'rank')
+  }
+
+  focusDuelSide(side: 'A' | 'B' | 'both', dur = 1.1) {
+    if (side === 'A') {
+      this.flyTo(new THREE.Vector3(-DUEL_OFFSET_X + 14, 10.5, 25), new THREE.Vector3(-DUEL_OFFSET_X, 3.2, 0), dur)
+    } else if (side === 'B') {
+      this.flyTo(new THREE.Vector3(DUEL_OFFSET_X + 14, 10.5, 25), new THREE.Vector3(DUEL_OFFSET_X, 3.2, 0), dur)
+    } else {
+      this.flyTo(new THREE.Vector3(0, 22, 64), new THREE.Vector3(0, 3.5, 0), dur)
+    }
   }
 
   // ==================== GUEST LANTERNS ====================
@@ -1874,10 +2055,19 @@ export class CastleSceneController {
       this.camera.clearViewOffset()
     }
 
-    // Weather update
+    // Weather & dynamic materials update (aurora roof, eclipse corona, rain/snow)
     this.weather.update(dt, this.elapsed)
     this.weather.syncCameraPosition(this.camera.position)
+    this.mats.updateDynamicMaterials(this.elapsed)
     const wind = this.weather.windSpeed
+
+    // Shared Sky LOD & Duel Scene updates
+    this.sharedSky.update(dt, this.elapsed, this.camera)
+    this.duelScene.update(dt, this.elapsed, wind)
+    if (this.championCrown) {
+      this.championCrown.rotation.y += dt * 0.7
+      this.championCrown.position.y = 15.8 + Math.sin(this.elapsed * 1.4) * 0.3
+    }
 
     // Floating islands gentle bob + rise
     for (const isl of this.islands.values()) {

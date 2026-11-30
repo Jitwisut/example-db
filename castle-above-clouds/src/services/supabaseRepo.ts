@@ -1,9 +1,22 @@
 import { type SupabaseClient, createClient } from '@supabase/supabase-js'
-import type { ActionLogRow, GuestLantern, Profile, PublishedWorld, WorldSnapshot } from '../sql/types'
-import { validateSnapshot } from '../sql/validator'
+import { ECONOMY, canPurchaseCosmetic } from '../domain/cosmetics'
+import type {
+  ActionLogRow,
+  Challenge,
+  ChallengeEntry,
+  ChallengeStatus,
+  DuelMatchup,
+  DuelVoteResult,
+  GuestLantern,
+  Profile,
+  PublishedWorld,
+  WorldSnapshot,
+} from '../sql/types'
+import { validateChallengeEntry, validateSnapshot } from '../sql/validator'
 import {
   type AuthSession,
   type CloudRepository,
+  type CreateChallengeInput,
   type DraftBundle,
   type ReleaseLanternInput,
   type SaveWorldInput,
@@ -26,6 +39,8 @@ interface WorldRowWithProfile {
   thumbnail_data_url: string | null
   is_public: boolean
   visit_count: number
+  elo_rating?: number
+  crown_rank?: number | null
   created_at: string
   updated_at: string
   profiles?: { username: string; display_name: string } | { username: string; display_name: string }[] | null
@@ -47,8 +62,24 @@ function mapWorldRow(row: WorldRowWithProfile): PublishedWorld {
     thumbnail_data_url: row.thumbnail_data_url,
     is_public: row.is_public,
     visit_count: row.visit_count,
+    elo_rating: row.elo_rating ?? 1200,
+    crown_rank: row.crown_rank ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
+  }
+}
+
+function normalizeProfileRow(raw: Record<string, unknown>): Profile {
+  return {
+    id: String(raw.id),
+    username: String(raw.username),
+    display_name: String(raw.display_name),
+    avatar_url: (raw.avatar_url as string | null) ?? null,
+    stardust: typeof raw.stardust === 'number' ? raw.stardust : ECONOMY.startingStardust,
+    unlocked_items: Array.isArray(raw.unlocked_items) ? (raw.unlocked_items as string[]) : [],
+    badges: Array.isArray(raw.badges) ? (raw.badges as string[]) : [],
+    is_admin: Boolean(raw.is_admin),
+    created_at: String(raw.created_at ?? new Date().toISOString()),
   }
 }
 
@@ -61,25 +92,24 @@ export class SupabaseRepository implements CloudRepository {
   }
 
   private async ensureProfile(userId: string, email: string, hintName?: string): Promise<Profile> {
-    const { data: existing } = await this.client
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle()
-    if (existing) return existing as Profile
+    const { data: existing } = await this.client.from('profiles').select('*').eq('id', userId).maybeSingle()
+    if (existing) return normalizeProfileRow(existing as Record<string, unknown>)
 
     const base = sanitizeUsername(hintName || email.split('@')[0] || 'architect') || 'architect'
     const suffix = userId.slice(0, 4)
     const username = (base.length >= 3 ? base : `${base}_${suffix}`).slice(0, 24)
-    const profile: Omit<Profile, 'created_at'> = {
-      id: userId,
-      username,
-      display_name: hintName || email.split('@')[0] || 'Sky Architect',
-      avatar_url: null,
-    }
-    const { data, error } = await this.client.from('profiles').upsert(profile).select().single()
+    const { data, error } = await this.client
+      .from('profiles')
+      .upsert({
+        id: userId,
+        username,
+        display_name: hintName || email.split('@')[0] || 'Sky Architect',
+        avatar_url: null,
+      })
+      .select()
+      .single()
     if (error) throw new Error(error.message)
-    return data as Profile
+    return normalizeProfileRow(data as Record<string, unknown>)
   }
 
   async getSession(): Promise<AuthSession | null> {
@@ -153,7 +183,7 @@ export class SupabaseRepository implements CloudRepository {
       const bundle: DraftBundle = { snapshot, actionLog, savedAt: Date.now() }
       localStorage.setItem(DRAFT_KEY, JSON.stringify(bundle))
     } catch {
-      // Ignore quota errors
+      // ignore
     }
   }
 
@@ -177,10 +207,8 @@ export class SupabaseRepository implements CloudRepository {
   async saveWorld(input: SaveWorldInput): Promise<PublishedWorld> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนบันทึก')
-
     const check = validateSnapshot(input.snapshot, input.actionLog)
     if (!check.ok) throw new Error(check.errors[0])
-
     const slug = sanitizeSlug(input.slug)
     if (slug.length < 3) throw new Error('ลิงก์เกาะต้องมีอย่างน้อย 3 ตัวอักษร')
 
@@ -196,13 +224,11 @@ export class SupabaseRepository implements CloudRepository {
       thumbnail_data_url: input.thumbnailDataUrl ?? null,
       is_public: input.isPublic,
     }
-
     const { data, error } = await this.client
       .from('worlds')
       .upsert(payload, { onConflict: 'slug' })
       .select('*, profiles(username, display_name)')
       .single()
-
     if (error) throw new Error(error.message)
     return mapWorldRow(data as WorldRowWithProfile)
   }
@@ -246,13 +272,14 @@ export class SupabaseRepository implements CloudRepository {
     return data ? mapWorldRow(data as WorldRowWithProfile) : null
   }
 
-  async listPublicWorlds(sort: 'recent' | 'popular' = 'popular'): Promise<PublishedWorld[]> {
+  async listPublicWorlds(sort: 'recent' | 'popular' | 'elo' = 'popular'): Promise<PublishedWorld[]> {
+    const col = sort === 'elo' ? 'elo_rating' : sort === 'popular' ? 'visit_count' : 'updated_at'
     const { data, error } = await this.client
       .from('worlds')
       .select('*, profiles(username, display_name)')
       .eq('is_public', true)
-      .order(sort === 'popular' ? 'visit_count' : 'updated_at', { ascending: false })
-      .limit(36)
+      .order(col, { ascending: false })
+      .limit(40)
     if (error) throw new Error(error.message)
     return ((data ?? []) as WorldRowWithProfile[]).map(mapWorldRow)
   }
@@ -296,5 +323,203 @@ export class SupabaseRepository implements CloudRepository {
   async deleteGuestLantern(_worldId: string, lanternId: string): Promise<void> {
     const { error } = await this.client.from('guest_lanterns').delete().eq('id', lanternId)
     if (error) throw new Error(error.message)
+  }
+
+  /* ==================== PHASE 2 SUPABASE METHODS ==================== */
+
+  async listSharedSkyWorlds(limit = 30): Promise<PublishedWorld[]> {
+    const list = await this.listPublicWorlds('elo')
+    return list.slice(0, limit)
+  }
+
+  async listChallenges(): Promise<Challenge[]> {
+    const { data, error } = await this.client
+      .from('challenges')
+      .select('*')
+      .order('created_at', { ascending: false })
+    if (error) throw new Error(error.message)
+    return (data ?? []) as Challenge[]
+  }
+
+  async getActiveChallenge(): Promise<Challenge | null> {
+    const list = await this.listChallenges()
+    return list.find((c) => c.status === 'active' || c.status === 'voting') ?? list[0] ?? null
+  }
+
+  async listChallengeEntries(challengeId: string): Promise<ChallengeEntry[]> {
+    const { data, error } = await this.client
+      .from('challenge_entries')
+      .select('*, worlds(*, profiles(username, display_name))')
+      .eq('challenge_id', challengeId)
+      .order('elo_rating', { ascending: false })
+    if (error) throw new Error(error.message)
+    return (data ?? [])
+      .filter((row: { worlds: WorldRowWithProfile | null }) => Boolean(row.worlds))
+      .map((row: Record<string, unknown>, idx: number) => ({
+        id: String(row.id),
+        challenge_id: String(row.challenge_id),
+        world_id: String(row.world_id),
+        owner_id: String(row.owner_id),
+        elo_rating: Number(row.elo_rating ?? 1200),
+        wins: Number(row.wins ?? 0),
+        losses: Number(row.losses ?? 0),
+        matches: Number(row.matches ?? 0),
+        rank: idx + 1,
+        submitted_at: String(row.submitted_at),
+        world: mapWorldRow(row.worlds as WorldRowWithProfile),
+      }))
+  }
+
+  async submitChallengeEntry(
+    challengeId: string,
+    worldId: string,
+  ): Promise<{ entry: ChallengeEntry; stardustAwarded: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนส่งเกาะเข้าประกวด')
+
+    const { data: chData, error: chErr } = await this.client
+      .from('challenges')
+      .select('*')
+      .eq('id', challengeId)
+      .single()
+    if (chErr || !chData) throw new Error('ไม่พบโจทย์แข่งขันนี้')
+    const ch = chData as Challenge
+
+    const { data: wData, error: wErr } = await this.client
+      .from('worlds')
+      .select('*, profiles(username, display_name)')
+      .eq('id', worldId)
+      .eq('owner_id', session.userId)
+      .single()
+    if (wErr || !wData) throw new Error('ไม่พบเกาะของคุณ')
+    const world = mapWorldRow(wData as WorldRowWithProfile)
+
+    const budgetCheck = validateChallengeEntry(world.snapshot, ch.budget)
+    if (!budgetCheck.ok) throw new Error(budgetCheck.errors.join(' · '))
+
+    const { data, error } = await this.client
+      .from('challenge_entries')
+      .upsert(
+        {
+          challenge_id: challengeId,
+          world_id: world.id,
+          owner_id: session.userId,
+          elo_rating: world.elo_rating || 1200,
+        },
+        { onConflict: 'challenge_id,owner_id' },
+      )
+      .select()
+      .single()
+    if (error) throw new Error(error.message)
+    return {
+      entry: { ...(data as Omit<ChallengeEntry, 'world'>), world },
+      stardustAwarded: 0,
+    }
+  }
+
+  async getNextDuelMatchup(challengeId: string, recentPairKeys: string[] = []): Promise<DuelMatchup | null> {
+    const { data: chData } = await this.client.from('challenges').select('*').eq('id', challengeId).maybeSingle()
+    if (!chData) return null
+    const session = await this.getSession()
+    const entries = (await this.listChallengeEntries(challengeId)).filter(
+      (e) => !session || e.owner_id !== session.userId,
+    )
+    if (entries.length < 2) return null
+
+    const recent = new Set(recentPairKeys)
+    const pairKey = (a: string, b: string) => [a, b].sort().join('::')
+    let best: { a: ChallengeEntry; b: ChallengeEntry; score: number } | null = null
+    for (let i = 0; i < entries.length; i++) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const a = entries[i]
+        const b = entries[j]
+        const score =
+          (recent.has(pairKey(a.id, b.id)) ? 1000 : 0) +
+          Math.abs(a.elo_rating - b.elo_rating) * 0.5 +
+          Math.random() * 80
+        if (!best || score < best.score) best = { a, b, score }
+      }
+    }
+    if (!best) return null
+    return { challenge: chData as Challenge, entryA: best.a, entryB: best.b }
+  }
+
+  async castDuelVote(
+    challengeId: string,
+    winnerEntryId: string,
+    loserEntryId: string,
+  ): Promise<DuelVoteResult> {
+    const { data, error } = await this.client.rpc('cast_duel_vote', {
+      p_challenge_id: challengeId,
+      p_winner_entry_id: winnerEntryId,
+      p_loser_entry_id: loserEntryId,
+    })
+    if (error) throw new Error(error.message)
+    return data as DuelVoteResult
+  }
+
+  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนปลดล็อก')
+    const check = canPurchaseCosmetic(itemKey, session.profile.stardust, session.profile.unlocked_items)
+    if (!check.ok || !check.item) throw new Error(check.error ?? 'ไม่สามารถปลดล็อกได้')
+
+    const { data, error } = await this.client.rpc('unlock_cosmetic', {
+      p_item_key: check.item.key,
+      p_cost: check.item.cost,
+    })
+    if (error) throw new Error(error.message)
+    return data as { stardust: number; unlocked_items: string[] }
+  }
+
+  async createChallenge(input: CreateChallengeInput): Promise<Challenge> {
+    const now = new Date()
+    const { data, error } = await this.client
+      .from('challenges')
+      .insert({
+        slug: sanitizeSlug(input.slug || input.title),
+        title: input.title,
+        thai_title: input.thai_title,
+        theme_prompt: input.theme_prompt,
+        recommended_weather: input.recommended_weather,
+        budget: input.budget,
+        status: 'active',
+        starts_at: now.toISOString(),
+        ends_at: new Date(now.getTime() + Math.max(1, input.durationDays) * 24 * 3600 * 1000).toISOString(),
+      })
+      .select()
+      .single()
+    if (error) throw new Error(error.message)
+    return data as Challenge
+  }
+
+  async updateChallengeStatus(challengeId: string, status: ChallengeStatus): Promise<Challenge> {
+    const { data, error } = await this.client
+      .from('challenges')
+      .update({ status })
+      .eq('id', challengeId)
+      .select()
+      .single()
+    if (error) throw new Error(error.message)
+    return data as Challenge
+  }
+
+  async finalizeChallenge(challengeId: string): Promise<{ challenge: Challenge; top3: ChallengeEntry[] }> {
+    const { error } = await this.client.rpc('finalize_challenge', { p_challenge_id: challengeId })
+    if (error) throw new Error(error.message)
+    const { data: ch } = await this.client.from('challenges').select('*').eq('id', challengeId).single()
+    const entries = await this.listChallengeEntries(challengeId)
+    return { challenge: ch as Challenge, top3: entries.slice(0, 3) }
+  }
+
+  async toggleWorldVisibility(worldId: string, isPublic: boolean): Promise<PublishedWorld> {
+    const { data, error } = await this.client
+      .from('worlds')
+      .update({ is_public: isPublic })
+      .eq('id', worldId)
+      .select('*, profiles(username, display_name)')
+      .single()
+    if (error) throw new Error(error.message)
+    return mapWorldRow(data as WorldRowWithProfile)
   }
 }

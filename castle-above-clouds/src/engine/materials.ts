@@ -30,6 +30,8 @@ export interface MaterialBundle {
   wire: THREE.LineBasicMaterial
   windowMat: THREE.MeshBasicMaterial
   createRoofMaterial: (color: string) => THREE.MeshPhysicalMaterial
+  updateRoofMaterial: (mat: THREE.MeshPhysicalMaterial, color: string) => void
+  updateDynamicMaterials: (elapsed: number) => void
   setSnowFactor: (amount: number) => void
   dispose: () => void
 }
@@ -39,6 +41,9 @@ export function createMaterials(TEX: TextureBundle): MaterialBundle {
   const snowGrassColor = new THREE.Color('#dce7f5')
   const baseLeafColor = new THREE.Color('#4d6b3a')
   const snowLeafColor = new THREE.Color('#9ab4bf')
+  const auroraRoofMats = new Set<THREE.MeshPhysicalMaterial>()
+  const auroraColorA = new THREE.Color('#34e8b5')
+  const auroraColorB = new THREE.Color('#7f5af0')
 
   const mat = {
     plaster: new THREE.MeshStandardMaterial({ map: TEX.plaster, color: '#f1ebe0', roughness: 0.93 }),
@@ -84,22 +89,67 @@ export function createMaterials(TEX: TextureBundle): MaterialBundle {
     windowMat: new THREE.MeshBasicMaterial({ map: TEX.window, toneMapped: false }),
   }
 
+  const applyRoofStyle = (m: THREE.MeshPhysicalMaterial, color: string) => {
+    const key = String(color ?? '').trim().toLowerCase()
+    auroraRoofMats.delete(m)
+    if (key === 'crystal') {
+      m.color.set('#7be8ff')
+      m.emissive.set('#1ea8e8')
+      m.emissiveIntensity = 0.45
+      m.roughness = 0.14
+      m.metalness = 0.18
+      m.clearcoat = 1.0
+      m.clearcoatRoughness = 0.12
+    } else if (key === 'aurora_roof') {
+      m.color.set('#4ce8be')
+      m.emissive.set('#30c2a8')
+      m.emissiveIntensity = 0.52
+      m.roughness = 0.24
+      m.metalness = 0.22
+      m.clearcoat = 0.85
+      m.clearcoatRoughness = 0.2
+      auroraRoofMats.add(m)
+    } else {
+      m.color.set(roofHex(color))
+      m.emissive.set('#000000')
+      m.emissiveIntensity = 0
+      m.roughness = 0.52
+      m.metalness = 0
+      m.clearcoat = 0.3
+      m.clearcoatRoughness = 0.45
+    }
+  }
+
   return {
     ...mat,
     createRoofMaterial(color: string) {
-      return new THREE.MeshPhysicalMaterial({
+      const m = new THREE.MeshPhysicalMaterial({
         map: TEX.roof,
         color: roofHex(color),
         roughness: 0.52,
         clearcoat: 0.3,
         clearcoatRoughness: 0.45,
       })
+      applyRoofStyle(m, color)
+      return m
+    },
+    updateRoofMaterial(m: THREE.MeshPhysicalMaterial, color: string) {
+      applyRoofStyle(m, color)
+    },
+    updateDynamicMaterials(elapsed: number) {
+      if (auroraRoofMats.size === 0) return
+      const mix = 0.5 + 0.5 * Math.sin(elapsed * 0.85)
+      for (const m of auroraRoofMats) {
+        m.color.lerpColors(auroraColorA, auroraColorB, mix)
+        m.emissive.lerpColors(auroraColorA, auroraColorB, 1 - mix)
+      }
     },
     setSnowFactor(amount: number) {
       mat.grass.color.lerpColors(baseGrassColor, snowGrassColor, amount)
       mat.leaf.color.lerpColors(baseLeafColor, snowLeafColor, amount)
     },
     dispose() {
+      auroraRoofMats.clear()
       Object.values(mat).forEach((m) => m.dispose())
     },
   }

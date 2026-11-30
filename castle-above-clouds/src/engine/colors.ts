@@ -9,6 +9,8 @@ export const ROOF_HEX: Record<string, string> = {
   gold: '#b88b3a',
   pink: '#b5567b',
   cyan: '#2d7b8c',
+  crystal: '#5be4ff',
+  aurora_roof: '#49e2b6',
 }
 
 export const LIGHT_COLORS: Record<string, string> = {
@@ -55,7 +57,14 @@ export const COLOR_PALETTE = [
   { id: 'white', label: 'White', hex: LIGHT_COLORS.white },
 ] as const
 
-export const ROOF_PALETTE = [
+export interface RoofSwatch {
+  id: string
+  label: string
+  hex: string
+  lockedKey?: string
+}
+
+export const ROOF_PALETTE: readonly RoofSwatch[] = [
   { id: 'red', label: 'Crimson', hex: ROOF_HEX.red },
   { id: 'slate', label: 'Slate', hex: ROOF_HEX.slate },
   { id: 'blue', label: 'Royal Blue', hex: ROOF_HEX.blue },
@@ -65,6 +74,8 @@ export const ROOF_PALETTE = [
   { id: 'pink', label: 'Sakura', hex: ROOF_HEX.pink },
   { id: 'brown', label: 'Timber', hex: ROOF_HEX.brown },
   { id: 'cream', label: 'Ivory', hex: ROOF_HEX.cream },
+  { id: 'crystal', label: 'Crystal ✨', hex: ROOF_HEX.crystal, lockedKey: 'roof:crystal' },
+  { id: 'aurora_roof', label: 'Aurora ✨', hex: ROOF_HEX.aurora_roof, lockedKey: 'roof:aurora_roof' },
 ] as const
 
 let cssProbe: CanvasRenderingContext2D | null = null

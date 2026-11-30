@@ -4,11 +4,21 @@ export type AppRoute =
   | { kind: 'visit_slug'; slug: string }
   | { kind: 'visit_user'; username: string }
   | { kind: 'explore' }
+  | { kind: 'sky' }
+  | { kind: 'arena' }
+  | { kind: 'duel' }
+  | { kind: 'shop' }
+  | { kind: 'admin' }
 
 export function parseRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/'
   if (clean === '/') return { kind: 'home' }
   if (clean === '/explore') return { kind: 'explore' }
+  if (clean === '/sky') return { kind: 'sky' }
+  if (clean === '/arena') return { kind: 'arena' }
+  if (clean === '/duel') return { kind: 'duel' }
+  if (clean === '/shop') return { kind: 'shop' }
+  if (clean === '/admin') return { kind: 'admin' }
   if (clean === '/build') return { kind: 'build' }
   const buildMatch = clean.match(/^\/build\/([^/]+)$/)
   if (buildMatch) return { kind: 'build', slug: decodeURIComponent(buildMatch[1]) }

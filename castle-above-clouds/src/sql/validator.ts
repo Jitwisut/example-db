@@ -1,4 +1,4 @@
-import type { ActionLogRow, WeatherPreset, WorldSnapshot, WorldStats } from './types'
+import type { ActionLogRow, ChallengeBudget, WeatherPreset, WorldSnapshot, WorldStats } from './types'
 
 export const WORLD_QUOTAS = {
   islands: 12,
@@ -17,6 +17,7 @@ export const VALID_WEATHERS: readonly WeatherPreset[] = [
   'storm',
   'aurora',
   'snow',
+  'eclipse',
 ] as const
 
 export interface ValidationResult {
@@ -24,6 +25,17 @@ export interface ValidationResult {
   errors: string[]
   stats: WorldStats
   payloadBytes: number
+}
+
+export interface ChallengeBudgetReport {
+  ok: boolean
+  errors: string[]
+  usage: {
+    islands: { used: number; max: number; over: boolean }
+    buildings: { used: number; max: number; over: boolean }
+    decorations: { used: number; max: number; over: boolean }
+    lanterns: { used: number; max: number; over: boolean }
+  }
 }
 
 export function computeWorldStats(snapshot: WorldSnapshot): WorldStats {
@@ -105,4 +117,34 @@ export function validateSnapshot(
   }
 
   return { ok: errors.length === 0, errors, stats, payloadBytes }
+}
+
+/** Validate a world snapshot against a Weekly Build-Off's strict fair budget caps */
+export function validateChallengeEntry(
+  snapshot: WorldSnapshot,
+  budget: ChallengeBudget,
+): ChallengeBudgetReport {
+  const stats = computeWorldStats(snapshot)
+  const errors: string[] = []
+
+  const islands = { used: stats.islands, max: budget.maxIslands, over: stats.islands > budget.maxIslands }
+  const buildings = { used: stats.buildings, max: budget.maxBuildings, over: stats.buildings > budget.maxBuildings }
+  const decorations = {
+    used: stats.decorations,
+    max: budget.maxDecorations,
+    over: stats.decorations > budget.maxDecorations,
+  }
+  const lanterns = { used: stats.lanterns, max: budget.maxLanterns, over: stats.lanterns > budget.maxLanterns }
+
+  if (stats.buildings === 0) errors.push('ต้องสร้างอาคารอย่างน้อย 1 หลังก่อนส่งเข้าประกวด')
+  if (islands.over) errors.push(`เกาะเกินงบแข่งขัน (${islands.used}/${islands.max})`)
+  if (buildings.over) errors.push(`อาคารเกินงบแข่งขัน (${buildings.used}/${buildings.max})`)
+  if (decorations.over) errors.push(`ของตกแต่งเกินงบแข่งขัน (${decorations.used}/${decorations.max})`)
+  if (lanterns.over) errors.push(`ตะเกียงเกินงบแข่งขัน (${lanterns.used}/${lanterns.max})`)
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    usage: { islands, buildings, decorations, lanterns },
+  }
 }

@@ -1,14 +1,23 @@
+import { ECONOMY, canPurchaseCosmetic } from '../domain/cosmetics'
+import { computeEloUpdate, eloToSkyAltitude } from '../domain/elo'
 import type {
   ActionLogRow,
+  Challenge,
+  ChallengeEntry,
+  ChallengeStatus,
+  DuelMatchup,
+  DuelVoteResult,
   GuestLantern,
   Profile,
   PublishedWorld,
+  WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
-import { computeWorldStats, validateSnapshot } from '../sql/validator'
+import { computeWorldStats, validateChallengeEntry, validateSnapshot } from '../sql/validator'
 import {
   type AuthSession,
   type CloudRepository,
+  type CreateChallengeInput,
   type DraftBundle,
   type ReleaseLanternInput,
   type SaveWorldInput,
@@ -24,10 +33,13 @@ export interface StorageLike {
 }
 
 const KEYS = {
-  session: 'cac_local_session_v1',
-  users: 'cac_local_users_v1',
-  worlds: 'cac_local_worlds_v1',
-  lanterns: 'cac_local_guest_lanterns_v1',
+  session: 'cac_local_session_v2',
+  users: 'cac_local_users_v2',
+  worlds: 'cac_local_worlds_v2',
+  lanterns: 'cac_local_guest_lanterns_v2',
+  challenges: 'cac_local_challenges_v2',
+  entries: 'cac_local_entries_v2',
+  votes: 'cac_local_votes_v2',
   draft: 'cac_local_draft_v1',
 }
 
@@ -38,8 +50,35 @@ interface StoredUser {
   profile: Profile
 }
 
+interface StoredEntry {
+  id: string
+  challenge_id: string
+  world_id: string
+  owner_id: string
+  elo_rating: number
+  wins: number
+  losses: number
+  matches: number
+  submitted_at: string
+}
+
+interface StoredVote {
+  id: string
+  challenge_id: string
+  voter_id: string
+  winner_entry_id: string
+  loser_entry_id: string
+  stardust_awarded: number
+  day: string
+  created_at: string
+}
+
 function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
+}
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10)
 }
 
 function createMemoryStorage(): StorageLike {
@@ -55,164 +94,472 @@ function createMemoryStorage(): StorageLike {
   }
 }
 
-function createSeedWorlds(): { worlds: PublishedWorld[]; lanterns: GuestLantern[] } {
-  const now = new Date().toISOString()
+interface SeedCastleBlueprint {
+  slug: string
+  title: string
+  username: string
+  displayName: string
+  weather: WeatherPreset
+  elo: number
+  visits: number
+  roofA: string
+  roofB: string
+  lampColor: string
+  seed: number
+  decor: { kind: string; color: string }[]
+  crownRank?: number | null
+}
 
-  const auroraSnapshot: WorldSnapshot = {
+const SEED_BLUEPRINTS: SeedCastleBlueprint[] = [
+  {
+    slug: 'aurora-citadel',
+    title: 'Aurora Spire Citadel',
+    username: 'aria_sky',
+    displayName: 'Aria Frost',
+    weather: 'aurora',
+    elo: 1472,
+    visits: 312,
+    roofA: 'crystal',
+    roofB: 'purple',
+    lampColor: 'cyan',
+    seed: 412,
+    crownRank: 1,
+    decor: [
+      { kind: 'waterfall', color: 'cyan' },
+      { kind: 'crystal_cluster', color: 'cyan' },
+      { kind: 'sky_beacon', color: 'cyan' },
+      { kind: 'rune_ring', color: 'gold' },
+      { kind: 'sky_dragon', color: 'purple' },
+    ],
+  },
+  {
+    slug: 'sakura-sanctuary',
+    title: 'Sakura Dawn Sanctuary',
+    username: 'kaito_cloud',
+    displayName: 'Kaito Hana',
+    weather: 'dawn',
+    elo: 1435,
+    visits: 268,
+    roofA: 'pink',
+    roofB: 'gold',
+    lampColor: 'pink',
+    seed: 777,
+    crownRank: 2,
+    decor: [
+      { kind: 'sakura_tree', color: 'pink' },
+      { kind: 'waterfall', color: 'cyan' },
+      { kind: 'flower_garden', color: 'pink' },
+      { kind: 'hot_air_balloon', color: 'gold' },
+    ],
+  },
+  {
+    slug: 'eclipse-monolith',
+    title: 'Eclipse Obsidian Keep',
+    username: 'nox_warden',
+    displayName: 'Nox Eclipse',
+    weather: 'eclipse',
+    elo: 1408,
+    visits: 224,
+    roofA: 'gold',
+    roofB: 'red',
+    lampColor: 'orange',
+    seed: 901,
+    crownRank: 3,
+    decor: [
+      { kind: 'floating_obelisk', color: 'gold' },
+      { kind: 'torch_brazier', color: 'red' },
+      { kind: 'sky_beacon', color: 'gold' },
+      { kind: 'airship', color: 'red' },
+    ],
+  },
+  {
+    slug: 'stormwatch-bastion',
+    title: 'Stormwatch Bastion',
+    username: 'thorin_gale',
+    displayName: 'Thorin Gale',
+    weather: 'storm',
+    elo: 1370,
+    visits: 185,
+    roofA: 'slate',
+    roofB: 'blue',
+    lampColor: 'gold',
+    seed: 223,
+    decor: [
+      { kind: 'torch_brazier', color: 'warm' },
+      { kind: 'banner_pole', color: 'red' },
+      { kind: 'statue', color: 'gold' },
+    ],
+  },
+  {
+    slug: 'starlight-observatory',
+    title: 'Starlight Observatory',
+    username: 'lyra_lens',
+    displayName: 'Lyra Star',
+    weather: 'moonlit',
+    elo: 1344,
+    visits: 162,
+    roofA: 'blue',
+    roofB: 'aurora_roof',
+    lampColor: 'purple',
+    seed: 334,
+    decor: [
+      { kind: 'glow_tree', color: 'cyan' },
+      { kind: 'magic_fountain', color: 'purple' },
+      { kind: 'fireflies', color: 'cyan' },
+    ],
+  },
+  {
+    slug: 'frostpeak-manor',
+    title: 'Frostpeak Winter Manor',
+    username: 'elsa_pine',
+    displayName: 'Mina Frost',
+    weather: 'snow',
+    elo: 1318,
+    visits: 147,
+    roofA: 'crystal',
+    roofB: 'slate',
+    lampColor: 'white',
+    seed: 512,
+    decor: [
+      { kind: 'pine_tree', color: 'green' },
+      { kind: 'crystal_cluster', color: 'cyan' },
+      { kind: 'arch_gate', color: 'cyan' },
+    ],
+  },
+  {
+    slug: 'golden-windmill-ridge',
+    title: 'Golden Windmill Ridge',
+    username: 'hugo_mill',
+    displayName: 'Hugo Crane',
+    weather: 'sunset',
+    elo: 1295,
+    visits: 133,
+    roofA: 'cream',
+    roofB: 'green',
+    lampColor: 'warm',
+    seed: 615,
+    decor: [
+      { kind: 'flower_garden', color: 'gold' },
+      { kind: 'bridge_arch', color: 'warm' },
+      { kind: 'birds', color: 'white' },
+    ],
+  },
+  {
+    slug: 'lantern-harbor',
+    title: 'Sky Lantern Harbor',
+    username: 'ploi_glow',
+    displayName: 'Ploy Glow',
+    weather: 'moonlit',
+    elo: 1276,
+    visits: 118,
+    roofA: 'red',
+    roofB: 'gold',
+    lampColor: 'warm',
+    seed: 708,
+    decor: [
+      { kind: 'airship', color: 'gold' },
+      { kind: 'hot_air_balloon', color: 'red' },
+      { kind: 'waterfall', color: 'cyan' },
+    ],
+  },
+  {
+    slug: 'amethyst-grove',
+    title: 'Amethyst Crystal Grove',
+    username: 'namo_rune',
+    displayName: 'Namo Rune',
+    weather: 'aurora',
+    elo: 1258,
+    visits: 109,
+    roofA: 'purple',
+    roofB: 'pink',
+    lampColor: 'purple',
+    seed: 819,
+    decor: [
+      { kind: 'crystal_cluster', color: 'purple' },
+      { kind: 'glow_tree', color: 'pink' },
+      { kind: 'magic_fountain', color: 'pink' },
+    ],
+  },
+  {
+    slug: 'emerald-arch-keep',
+    title: 'Emerald Arch Keep',
+    username: 'wren_leaf',
+    displayName: 'Wren Leaf',
+    weather: 'dawn',
+    elo: 1240,
+    visits: 96,
+    roofA: 'green',
+    roofB: 'cream',
+    lampColor: 'green',
+    seed: 912,
+    decor: [
+      { kind: 'arch_gate', color: 'warm' },
+      { kind: 'flower_garden', color: 'green' },
+      { kind: 'waterfall', color: 'cyan' },
+    ],
+  },
+  {
+    slug: 'sunset-belltower',
+    title: 'Sunset Belltower Isle',
+    username: 'tomas_bell',
+    displayName: 'Tomas Bell',
+    weather: 'sunset',
+    elo: 1218,
+    visits: 84,
+    roofA: 'red',
+    roofB: 'brown',
+    lampColor: 'orange',
+    seed: 145,
+    decor: [
+      { kind: 'banner_pole', color: 'gold' },
+      { kind: 'torch_brazier', color: 'orange' },
+    ],
+  },
+  {
+    slug: 'misty-pine-outpost',
+    title: 'Misty Pine Outpost',
+    username: 'bram_watch',
+    displayName: 'Bram Watch',
+    weather: 'snow',
+    elo: 1196,
+    visits: 72,
+    roofA: 'slate',
+    roofB: 'brown',
+    lampColor: 'warm',
+    seed: 256,
+    decor: [
+      { kind: 'pine_tree', color: 'green' },
+      { kind: 'bridge_arch', color: 'warm' },
+    ],
+  },
+  {
+    slug: 'cloud-market-square',
+    title: 'Cloud Market Square',
+    username: 'petra_bake',
+    displayName: 'Petra Bloom',
+    weather: 'dawn',
+    elo: 1180,
+    visits: 65,
+    roofA: 'cream',
+    roofB: 'red',
+    lampColor: 'gold',
+    seed: 367,
+    decor: [
+      { kind: 'hot_air_balloon', color: 'pink' },
+      { kind: 'fireflies', color: 'warm' },
+    ],
+  },
+  {
+    slug: 'thunder-spire-watch',
+    title: 'Thunder Spire Watch',
+    username: 'vex_storm',
+    displayName: 'Vex Storm',
+    weather: 'storm',
+    elo: 1164,
+    visits: 58,
+    roofA: 'blue',
+    roofB: 'slate',
+    lampColor: 'cyan',
+    seed: 478,
+    decor: [
+      { kind: 'statue', color: 'cyan' },
+      { kind: 'torch_brazier', color: 'blue' },
+    ],
+  },
+  {
+    slug: 'moonbeam-cottage',
+    title: 'Moonbeam Cottage',
+    username: 'sefa_moon',
+    displayName: 'Sefa Lune',
+    weather: 'moonlit',
+    elo: 1148,
+    visits: 49,
+    roofA: 'slate',
+    roofB: 'green',
+    lampColor: 'warm',
+    seed: 589,
+    decor: [
+      { kind: 'sakura_tree', color: 'pink' },
+      { kind: 'fireflies', color: 'warm' },
+    ],
+  },
+  {
+    slug: 'driftwood-haven',
+    title: 'Driftwood Sky Haven',
+    username: 'lio_drift',
+    displayName: 'Lio Fenn',
+    weather: 'sunset',
+    elo: 1130,
+    visits: 41,
+    roofA: 'brown',
+    roofB: 'cream',
+    lampColor: 'warm',
+    seed: 690,
+    decor: [
+      { kind: 'birds', color: 'white' },
+      { kind: 'pine_tree', color: 'green' },
+    ],
+  },
+]
+
+function buildSeedSnapshot(bp: SeedCastleBlueprint): WorldSnapshot {
+  const altitude = eloToSkyAltitude(bp.elo)
+  return {
     meta: {
-      title: 'Aurora Spire Citadel',
-      weather: 'aurora',
+      title: bp.title,
+      weather: bp.weather,
       template: 'starter_keep',
-      description: 'ปราสาทคริสตัลใต้แสงเหนือพร้อมหอดูดาวและน้ำตกเรืองแสง',
+      description: `อาณาจักรลอยฟ้าของ @${bp.username}`,
     },
     islands: [
-      { id: 1, name: 'Aurora Crown', altitude: 1236, district: 'Citadel', radius: 9.2, x: 0, z: 0, seed: 412 },
-      { id: 2, name: 'Crystal Perch', altitude: 1248, district: 'Observatory', radius: 4.2, x: -17, z: -8, seed: 518 },
+      { id: 1, name: bp.title, altitude, district: 'Citadel', radius: 9.0, x: 0, z: 0, seed: bp.seed },
     ],
     buildings: [
-      { id: 1, island_id: 1, name: 'Frost Keep', type: 'keep', roof_color: 'blue', occupied: 1, x: 0, z: -1.6, rot_y: 0, scale: 1.0 },
-      { id: 2, island_id: 1, name: 'North Gate', type: 'gatehouse', roof_color: 'purple', occupied: 1, x: 0, z: 5.0, rot_y: 0, scale: 1.0 },
-      { id: 3, island_id: 1, name: 'Astral Dome', type: 'observatory', roof_color: 'cyan', occupied: 1, x: 4.2, z: -1.5, rot_y: -0.4, scale: 1.0 },
-      { id: 4, island_id: 1, name: 'West Spire', type: 'tower', roof_color: 'purple', occupied: 1, x: -4.2, z: -1.8, rot_y: 0.4, scale: 1.0 },
-      { id: 5, island_id: 2, name: 'Star Mill', type: 'windmill', roof_color: 'blue', occupied: 1, x: 0, z: 0, rot_y: 0.5, scale: 1.0 },
+      { id: 1, island_id: 1, name: 'Great Keep', type: 'keep', roof_color: bp.roofA, occupied: 1, x: 0, z: -1.5, rot_y: 0, scale: 1.0 },
+      { id: 2, island_id: 1, name: 'Observatory', type: 'observatory', roof_color: bp.roofB, occupied: 1, x: 3.9, z: -1.3, rot_y: -0.4, scale: 1.0 },
+      { id: 3, island_id: 1, name: 'Spire Tower', type: 'tower', roof_color: bp.roofA, occupied: 1, x: -3.8, z: -1.8, rot_y: 0.4, scale: 0.95 },
+      { id: 4, island_id: 1, name: 'Gatehouse', type: 'gatehouse', roof_color: bp.roofB, occupied: 1, x: 0, z: 4.5, rot_y: 0, scale: 0.95 },
+      { id: 5, island_id: 1, name: 'Sky Mill', type: 'windmill', roof_color: bp.roofB, occupied: 1, x: -3.6, z: 2.5, rot_y: 0.6, scale: 0.9 },
     ],
-    decorations: [
-      { id: 1, island_id: 1, kind: 'waterfall', color: 'cyan', x: 6.8, z: 4.6, y_offset: 0, rot_y: 0.9, scale: 1.1 },
-      { id: 2, island_id: 1, kind: 'crystal_cluster', color: 'cyan', x: -5.4, z: 2.2, y_offset: 0, rot_y: 0.2, scale: 1.25 },
-      { id: 3, island_id: 1, kind: 'crystal_cluster', color: 'purple', x: 5.2, z: 2.0, y_offset: 0, rot_y: 1.1, scale: 1.2 },
-      { id: 4, island_id: 1, kind: 'magic_fountain', color: 'cyan', x: 0, z: 2.1, y_offset: 0, rot_y: 0, scale: 1.05 },
-      { id: 5, island_id: 1, kind: 'glow_tree', color: 'cyan', x: -5.6, z: -4.0, y_offset: 0, rot_y: 0, scale: 1.1 },
-      { id: 6, island_id: 1, kind: 'airship', color: 'blue', x: 0, z: 0, y_offset: 10, rot_y: 0, scale: 1.0 },
-      { id: 7, island_id: 2, kind: 'pine_tree', color: 'green', x: -2.0, z: 1.6, y_offset: 0, rot_y: 0, scale: 1.1 },
-    ],
+    decorations: bp.decor.map((d, i) => ({
+      id: i + 1,
+      island_id: 1,
+      kind: d.kind,
+      color: d.color,
+      x: d.kind === 'waterfall' ? 6.6 : d.kind === 'airship' || d.kind === 'sky_dragon' || d.kind === 'hot_air_balloon' || d.kind === 'birds' || d.kind === 'rune_ring' ? 0 : Math.cos(i * 1.65) * 4.8,
+      z: d.kind === 'waterfall' ? 4.4 : d.kind === 'airship' || d.kind === 'sky_dragon' || d.kind === 'hot_air_balloon' || d.kind === 'birds' || d.kind === 'rune_ring' ? 0 : Math.sin(i * 1.65) * 4.5,
+      y_offset: d.kind === 'sky_dragon' ? 11 : d.kind === 'airship' || d.kind === 'hot_air_balloon' ? 9 : d.kind === 'birds' ? 12 : 0,
+      rot_y: d.kind === 'waterfall' ? 0.85 : i * 0.5,
+      scale: 1.0,
+    })),
     residents: [
-      { id: 1, building_id: 1, name: 'Aria Frost', occupation: 'queen', age: 28 },
-      { id: 2, building_id: 3, name: 'Lyra Star', occupation: 'astronomer', age: 34 },
+      { id: 1, building_id: 1, name: bp.displayName, occupation: 'architect', age: 29 },
+      { id: 2, building_id: 2, name: 'Sefa Star', occupation: 'astronomer', age: 31 },
     ],
     lanterns: [
-      { id: 1, building_id: 1, island_id: null, brightness: 0.95, active: 1, color: 'cyan', x: null, z: null },
-      { id: 2, building_id: 2, island_id: null, brightness: 0.9, active: 1, color: 'purple', x: null, z: null },
-      { id: 3, building_id: 3, island_id: null, brightness: 0.9, active: 1, color: 'cyan', x: null, z: null },
-      { id: 4, building_id: 4, island_id: null, brightness: 0.85, active: 1, color: 'pink', x: null, z: null },
-    ],
-    routes: [{ id: 1, from_island_id: 1, to_island_id: 2, route_type: 'sky ferry' }],
-  }
-
-  const sakuraSnapshot: WorldSnapshot = {
-    meta: {
-      title: 'Sakura Dawn Sanctuary',
-      weather: 'dawn',
-      template: 'blank_isle',
-      description: 'สวนซากุระลอยฟ้ายามรุ่งสางพร้อมบ่อน้ำพุและบอลลูนทองคำ',
-    },
-    islands: [
-      { id: 1, name: 'Blossom Haven', altitude: 1218, district: 'Garden', radius: 9.0, x: 0, z: 0, seed: 777 },
-    ],
-    buildings: [
-      { id: 1, island_id: 1, name: 'Blossom Hall', type: 'hall', roof_color: 'pink', occupied: 1, x: 0, z: -1.8, rot_y: 0, scale: 1.05 },
-      { id: 2, island_id: 1, name: 'Tea Cottage', type: 'cottage', roof_color: 'cream', occupied: 1, x: -3.8, z: 1.4, rot_y: 0.55, scale: 1.0 },
-      { id: 3, island_id: 1, name: 'Bell Tower', type: 'tower', roof_color: 'gold', occupied: 1, x: 4.1, z: -1.4, rot_y: -0.4, scale: 0.95 },
-    ],
-    decorations: [
-      { id: 1, island_id: 1, kind: 'sakura_tree', color: 'pink', x: -4.8, z: -3.2, y_offset: 0, rot_y: 0.2, scale: 1.3 },
-      { id: 2, island_id: 1, kind: 'sakura_tree', color: 'pink', x: 4.8, z: 2.5, y_offset: 0, rot_y: 1.2, scale: 1.25 },
-      { id: 3, island_id: 1, kind: 'sakura_tree', color: 'pink', x: -1.8, z: -5.4, y_offset: 0, rot_y: 2.1, scale: 1.1 },
-      { id: 4, island_id: 1, kind: 'flower_garden', color: 'pink', x: 0.2, z: 2.6, y_offset: 0, rot_y: 0, scale: 1.15 },
-      { id: 5, island_id: 1, kind: 'bridge_arch', color: 'warm', x: 0.2, z: 5.5, y_offset: 0, rot_y: 0, scale: 1.0 },
-      { id: 6, island_id: 1, kind: 'waterfall', color: 'cyan', x: 6.4, z: -4.4, y_offset: 0, rot_y: 2.1, scale: 1.0 },
-      { id: 7, island_id: 1, kind: 'hot_air_balloon', color: 'gold', x: 0, z: 0, y_offset: 8, rot_y: 0, scale: 1.05 },
-      { id: 8, island_id: 1, kind: 'birds', color: 'white', x: 0, z: 0, y_offset: 12, rot_y: 0, scale: 1.0 },
-    ],
-    residents: [
-      { id: 1, building_id: 1, name: 'Kaito Hana', occupation: 'gardener', age: 26 },
-      { id: 2, building_id: 2, name: 'Mina Tea', occupation: 'brewer', age: 24 },
-    ],
-    lanterns: [
-      { id: 1, building_id: 1, island_id: null, brightness: 0.9, active: 1, color: 'pink', x: null, z: null },
-      { id: 2, building_id: 2, island_id: null, brightness: 0.85, active: 1, color: 'warm', x: null, z: null },
-      { id: 3, building_id: 3, island_id: null, brightness: 0.9, active: 1, color: 'gold', x: null, z: null },
+      { id: 1, building_id: 1, island_id: null, brightness: 0.95, active: 1, color: bp.lampColor, x: null, z: null },
+      { id: 2, building_id: 2, island_id: null, brightness: 0.88, active: 1, color: bp.lampColor, x: null, z: null },
+      { id: 3, building_id: 4, island_id: null, brightness: 0.9, active: 1, color: 'warm', x: null, z: null },
     ],
     routes: [],
   }
+}
 
-  const auroraActionLog: ActionLogRow[] = [
-    { seq: 1, ts: Date.now() - 40000, source: 'ui', summary: 'วางปราสาท Frost Keep', sql_text: "UPDATE buildings SET roof_color = 'blue' WHERE id = 1;" },
-    { seq: 2, ts: Date.now() - 30000, source: 'ui', summary: 'เปลี่ยนอากาศเป็นแสงเหนือ', sql_text: "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', 'aurora');" },
-    { seq: 3, ts: Date.now() - 20000, source: 'ui', summary: 'วางซุ้มประตูป้อม North Gate', sql_text: "INSERT INTO buildings (island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (1, 'North Gate', 'gatehouse', 'purple', 1, 0, 5.0, 0, 1.0);" },
-    { seq: 4, ts: Date.now() - 10000, source: 'sql', summary: 'SQL Rune: ไฟสีแสงเหนือ', sql_text: "UPDATE lanterns SET color = 'cyan' WHERE id IN (1, 3);" },
-  ]
+function createInitialSeedData() {
+  const now = new Date()
+  const nowIso = now.toISOString()
+  const endsIso = new Date(now.getTime() + 5 * 24 * 3600 * 1000).toISOString()
+  const pastStart = new Date(now.getTime() - 14 * 24 * 3600 * 1000).toISOString()
+  const pastEnd = new Date(now.getTime() - 7 * 24 * 3600 * 1000).toISOString()
 
-  const worlds: PublishedWorld[] = [
-    {
-      id: 'seed_world_aurora',
-      owner_id: 'seed_user_aria',
-      owner_username: 'aria_sky',
-      owner_display_name: 'Aria Frost',
-      slug: 'aurora-citadel',
-      title: auroraSnapshot.meta.title,
-      weather: auroraSnapshot.meta.weather,
-      snapshot: auroraSnapshot,
-      action_log: auroraActionLog,
-      stats: computeWorldStats(auroraSnapshot),
+  const worlds: PublishedWorld[] = SEED_BLUEPRINTS.map((bp, idx) => {
+    const snap = buildSeedSnapshot(bp)
+    return {
+      id: `seed_world_${idx + 1}`,
+      owner_id: `seed_user_${idx + 1}`,
+      owner_username: bp.username,
+      owner_display_name: bp.displayName,
+      slug: bp.slug,
+      title: bp.title,
+      weather: bp.weather,
+      snapshot: snap,
+      action_log: [
+        { seq: 1, ts: Date.now() - 30000, source: 'ui', summary: 'สร้างปราสาทประธาน', sql_text: `UPDATE buildings SET roof_color = '${bp.roofA}' WHERE id = 1;` },
+        { seq: 2, ts: Date.now() - 20000, source: 'ui', summary: `เปลี่ยนอากาศเป็น ${bp.weather}`, sql_text: `INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', '${bp.weather}');` },
+        { seq: 3, ts: Date.now() - 10000, source: 'sql', summary: 'SQL Rune: ตั้งสีตะเกียง', sql_text: `UPDATE lanterns SET color = '${bp.lampColor}';` },
+      ],
+      stats: computeWorldStats(snap),
       thumbnail_data_url: null,
       is_public: true,
-      visit_count: 128,
-      created_at: now,
-      updated_at: now,
+      visit_count: bp.visits,
+      elo_rating: bp.elo,
+      crown_rank: bp.crownRank ?? null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    }
+  })
+
+  const activeChallengeId = 'seed_challenge_active'
+  const pastChallengeId = 'seed_challenge_past'
+
+  const challenges: Challenge[] = [
+    {
+      id: activeChallengeId,
+      slug: 'aurora-crystal-week-1',
+      title: 'Aurora Crystal Citadel',
+      thai_title: 'ศึกปราสาทคริสตัลใต้แสงเหนือ · สัปดาห์ที่ 1',
+      theme_prompt: 'ประชันการออกแบบปราสาทลอยฟ้า แสงไฟ และของตกแต่งแฟนซีภายใต้งบเท่ากัน เพื่อทะยานขึ้นสู่ Crown Ring Top 10!',
+      recommended_weather: 'aurora',
+      budget: { maxIslands: 3, maxBuildings: 15, maxDecorations: 25, maxLanterns: 15 },
+      status: 'active',
+      starts_at: nowIso,
+      ends_at: endsIso,
+      created_at: nowIso,
     },
     {
-      id: 'seed_world_sakura',
-      owner_id: 'seed_user_kaito',
-      owner_username: 'kaito_cloud',
-      owner_display_name: 'Kaito Hana',
-      slug: 'sakura-sanctuary',
-      title: sakuraSnapshot.meta.title,
-      weather: sakuraSnapshot.meta.weather,
-      snapshot: sakuraSnapshot,
-      action_log: [],
-      stats: computeWorldStats(sakuraSnapshot),
-      thumbnail_data_url: null,
-      is_public: true,
-      visit_count: 94,
-      created_at: now,
-      updated_at: now,
+      id: pastChallengeId,
+      slug: 'sakura-dawn-week-0',
+      title: 'Sakura Dawn Sanctuary',
+      thai_title: 'วิหารซากุระยามรุ่งสาง · ซีซั่นปฐมฤกษ์',
+      theme_prompt: 'สร้างสวนซากุระและน้ำตกลอยฟ้าในแสงอรุณรุ่งที่อบอุ่นและชวนฝันที่สุด',
+      recommended_weather: 'dawn',
+      budget: { maxIslands: 2, maxBuildings: 12, maxDecorations: 30, maxLanterns: 14 },
+      status: 'completed',
+      starts_at: pastStart,
+      ends_at: pastEnd,
+      winner_world_id: worlds[1].id,
+      winner_title: worlds[1].title,
+      winner_username: worlds[1].owner_username,
+      created_at: pastStart,
     },
   ]
+
+  const entries: StoredEntry[] = worlds.slice(0, 12).map((w, idx) => ({
+    id: `seed_entry_${idx + 1}`,
+    challenge_id: activeChallengeId,
+    world_id: w.id,
+    owner_id: w.owner_id,
+    elo_rating: w.elo_rating,
+    wins: Math.max(1, 14 - idx),
+    losses: Math.max(1, Math.floor(idx / 2) + 1),
+    matches: Math.max(2, 15 - Math.floor(idx / 2)),
+    submitted_at: nowIso,
+  }))
 
   const lanterns: GuestLantern[] = [
     {
       id: 'seed_gl_1',
-      world_id: 'seed_world_aurora',
+      world_id: worlds[0].id,
       author_name: 'Namo',
-      message: 'แสงเหนือกับน้ำตกสวยมากครับ! ขอจุดโคมสีฟ้าไว้หน้าปราสาทนะ ✨',
+      message: 'มังกรกับวงแหวนรูนใต้แสงเหนืออลังการมากครับ! 👑✨',
       color: 'cyan',
       orbit_angle: 0.6,
       orbit_height: 6.2,
-      created_at: now,
+      created_at: nowIso,
     },
     {
       id: 'seed_gl_2',
-      world_id: 'seed_world_aurora',
+      world_id: worlds[0].id,
       author_name: 'Ploy',
-      message: 'หอดูดาวหมุนได้ด้วย ว้าวมากก!',
+      message: 'สมกับอันดับ #1 Crown Sky เลย!',
       color: 'purple',
       orbit_angle: 2.8,
       orbit_height: 7.4,
-      created_at: now,
+      created_at: nowIso,
     },
     {
       id: 'seed_gl_3',
-      world_id: 'seed_world_sakura',
+      world_id: worlds[1].id,
       author_name: 'Mek',
-      message: 'บรรยากาศรุ่งสางกับซากุระอบอุ่นสุด ๆ 🌸',
+      message: 'ซากุระกับแสงรุ่งสางละมุนมากกก 🌸',
       color: 'pink',
       orbit_angle: 1.4,
       orbit_height: 5.8,
-      created_at: now,
+      created_at: nowIso,
     },
   ]
 
-  return { worlds, lanterns }
+  return { worlds, challenges, entries, lanterns }
 }
 
 export class LocalRepository implements CloudRepository {
@@ -240,9 +587,11 @@ export class LocalRepository implements CloudRepository {
 
   private ensureSeeded() {
     const existing = this.readJson<PublishedWorld[] | null>(KEYS.worlds, null)
-    if (!existing) {
-      const seed = createSeedWorlds()
+    if (!existing || existing.length < 4) {
+      const seed = createInitialSeedData()
       this.writeJson(KEYS.worlds, seed.worlds)
+      this.writeJson(KEYS.challenges, seed.challenges)
+      this.writeJson(KEYS.entries, seed.entries)
       this.writeJson(KEYS.lanterns, seed.lanterns)
     }
   }
@@ -251,8 +600,39 @@ export class LocalRepository implements CloudRepository {
     for (const cb of this.listeners) cb(session)
   }
 
+  private normalizeProfile(p: Partial<Profile> & { id: string; username: string; display_name: string }): Profile {
+    return {
+      id: p.id,
+      username: p.username,
+      display_name: p.display_name,
+      avatar_url: p.avatar_url ?? null,
+      stardust: typeof p.stardust === 'number' ? p.stardust : ECONOMY.startingStardust,
+      unlocked_items: Array.isArray(p.unlocked_items) ? p.unlocked_items : [],
+      badges: Array.isArray(p.badges) ? p.badges : [],
+      is_admin: Boolean(p.is_admin),
+      created_at: p.created_at ?? new Date().toISOString(),
+    }
+  }
+
+  private persistProfile(profile: Profile) {
+    const users = this.readJson<StoredUser[]>(KEYS.users, [])
+    const u = users.find((x) => x.id === profile.id)
+    if (u) {
+      u.profile = profile
+      this.writeJson(KEYS.users, users)
+    }
+    const cur = this.readJson<AuthSession | null>(KEYS.session, null)
+    if (cur && cur.userId === profile.id) {
+      const next: AuthSession = { ...cur, profile }
+      this.writeJson(KEYS.session, next)
+      this.notifyAuth(next)
+    }
+  }
+
   async getSession(): Promise<AuthSession | null> {
-    return this.readJson<AuthSession | null>(KEYS.session, null)
+    const s = this.readJson<AuthSession | null>(KEYS.session, null)
+    if (!s) return null
+    return { ...s, profile: this.normalizeProfile(s.profile) }
   }
 
   onAuthChange(cb: (session: AuthSession | null) => void): () => void {
@@ -261,26 +641,28 @@ export class LocalRepository implements CloudRepository {
   }
 
   async signInWithGoogle(): Promise<AuthSession> {
-    // One-click dev account in Local Mode
     const users = this.readJson<StoredUser[]>(KEYS.users, [])
     let dev = users.find((u) => u.profile.username === 'sky_architect')
     if (!dev) {
+      const id = uid('user')
       dev = {
-        id: uid('user'),
+        id,
         email: 'architect@local.sky',
         password: '',
-        profile: {
-          id: uid('prof'),
+        profile: this.normalizeProfile({
+          id,
           username: 'sky_architect',
           display_name: 'Sky Architect',
-          avatar_url: null,
-          created_at: new Date().toISOString(),
-        },
+          stardust: ECONOMY.startingStardust,
+          unlocked_items: [],
+          badges: ['Pioneer Architect'],
+          is_admin: true,
+        }),
       }
-      dev.profile.id = dev.id
       users.push(dev)
       this.writeJson(KEYS.users, users)
     }
+    dev.profile = this.normalizeProfile(dev.profile)
     const session: AuthSession = { userId: dev.id, email: dev.email, profile: dev.profile }
     this.writeJson(KEYS.session, session)
     this.notifyAuth(session)
@@ -292,6 +674,7 @@ export class LocalRepository implements CloudRepository {
     const users = this.readJson<StoredUser[]>(KEYS.users, [])
     const found = users.find((u) => u.email === cleanEmail && u.password === password)
     if (!found) throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง (ใน Local Mode กดสมัครใหม่หรือใช้ Quick Sign-In ได้เลย)')
+    found.profile = this.normalizeProfile(found.profile)
     const session: AuthSession = { userId: found.id, email: found.email, profile: found.profile }
     this.writeJson(KEYS.session, session)
     this.notifyAuth(session)
@@ -319,13 +702,15 @@ export class LocalRepository implements CloudRepository {
       id,
       email: cleanEmail,
       password,
-      profile: {
+      profile: this.normalizeProfile({
         id,
         username,
         display_name: displayName.trim() || username,
-        avatar_url: null,
-        created_at: new Date().toISOString(),
-      },
+        stardust: ECONOMY.startingStardust,
+        unlocked_items: [],
+        badges: [],
+        is_admin: false,
+      }),
     }
     users.push(user)
     this.writeJson(KEYS.users, users)
@@ -338,6 +723,14 @@ export class LocalRepository implements CloudRepository {
   async signOut(): Promise<void> {
     this.storage.removeItem(KEYS.session)
     this.notifyAuth(null)
+  }
+
+  async toggleDevAdmin(): Promise<AuthSession | null> {
+    const s = await this.getSession()
+    if (!s) return null
+    const updated: Profile = { ...s.profile, is_admin: !s.profile.is_admin }
+    this.persistProfile(updated)
+    return { ...s, profile: updated }
   }
 
   saveLocalDraft(snapshot: WorldSnapshot, actionLog: ActionLogRow[]): void {
@@ -372,8 +765,9 @@ export class LocalRepository implements CloudRepository {
       (w) => (input.worldId && w.id === input.worldId) || (w.owner_id === session.userId && w.slug === slug),
     )
 
+    const prev = existingIdx >= 0 ? worlds[existingIdx] : null
     const record: PublishedWorld = {
-      id: existingIdx >= 0 ? worlds[existingIdx].id : uid('world'),
+      id: prev ? prev.id : uid('world'),
       owner_id: session.userId,
       owner_username: session.profile.username,
       owner_display_name: session.profile.display_name,
@@ -383,10 +777,12 @@ export class LocalRepository implements CloudRepository {
       snapshot: input.snapshot,
       action_log: input.actionLog,
       stats: check.stats,
-      thumbnail_data_url: input.thumbnailDataUrl ?? (existingIdx >= 0 ? worlds[existingIdx].thumbnail_data_url : null),
+      thumbnail_data_url: input.thumbnailDataUrl ?? prev?.thumbnail_data_url ?? null,
       is_public: input.isPublic,
-      visit_count: existingIdx >= 0 ? worlds[existingIdx].visit_count : 0,
-      created_at: existingIdx >= 0 ? worlds[existingIdx].created_at : now,
+      visit_count: prev ? prev.visit_count : 0,
+      elo_rating: prev?.elo_rating ?? 1200,
+      crown_rank: prev?.crown_rank ?? null,
+      created_at: prev ? prev.created_at : now,
       updated_at: now,
     }
 
@@ -423,8 +819,11 @@ export class LocalRepository implements CloudRepository {
     return found ?? null
   }
 
-  async listPublicWorlds(sort: 'recent' | 'popular' = 'popular'): Promise<PublishedWorld[]> {
+  async listPublicWorlds(sort: 'recent' | 'popular' | 'elo' = 'popular'): Promise<PublishedWorld[]> {
     const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, []).filter((w) => w.is_public)
+    if (sort === 'elo') {
+      return [...worlds].sort((a, b) => (b.elo_rating ?? 1200) - (a.elo_rating ?? 1200))
+    }
     if (sort === 'popular') {
       return [...worlds].sort((a, b) => b.visit_count - a.visit_count)
     }
@@ -485,5 +884,324 @@ export class LocalRepository implements CloudRepository {
       KEYS.lanterns,
       all.filter((l) => !(l.world_id === worldId && l.id === lanternId)),
     )
+  }
+
+  /* ==================== PHASE 2 METHODS ==================== */
+
+  async listSharedSkyWorlds(limit = 30): Promise<PublishedWorld[]> {
+    const pub = await this.listPublicWorlds('elo')
+    return pub.slice(0, limit)
+  }
+
+  async listChallenges(): Promise<Challenge[]> {
+    const list = this.readJson<Challenge[]>(KEYS.challenges, [])
+    return [...list].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  }
+
+  async getActiveChallenge(): Promise<Challenge | null> {
+    const list = await this.listChallenges()
+    return list.find((c) => c.status === 'active' || c.status === 'voting') ?? list[0] ?? null
+  }
+
+  async listChallengeEntries(challengeId: string): Promise<ChallengeEntry[]> {
+    const raw = this.readJson<StoredEntry[]>(KEYS.entries, []).filter((e) => e.challenge_id === challengeId)
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const worldMap = new Map(worlds.map((w) => [w.id, w]))
+
+    const hydrated: ChallengeEntry[] = raw
+      .map((e) => {
+        const w = worldMap.get(e.world_id)
+        if (!w || !w.is_public) return null
+        return { ...e, world: w }
+      })
+      .filter((x): x is ChallengeEntry => Boolean(x))
+      .sort((a, b) => b.elo_rating - a.elo_rating || b.wins - a.wins)
+
+    return hydrated.map((e, i) => ({ ...e, rank: i + 1 }))
+  }
+
+  async submitChallengeEntry(
+    challengeId: string,
+    worldId: string,
+  ): Promise<{ entry: ChallengeEntry; stardustAwarded: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนส่งเกาะเข้าประกวด')
+
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    const ch = challenges.find((c) => c.id === challengeId)
+    if (!ch) throw new Error('ไม่พบโจทย์แข่งขันนี้')
+    if (ch.status !== 'active') throw new Error('รอบแข่งขันนี้ปิดรับผลงานแล้ว')
+
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const world = worlds.find((w) => w.id === worldId && w.owner_id === session.userId)
+    if (!world) throw new Error('ไม่พบเกาะของคุณ กรุณากด Save & Share ก่อนส่งเข้าประกวด')
+    if (!world.is_public) throw new Error('กรุณาตั้งค่าเกาะเป็น "สาธารณะ" ก่อนส่งเข้าประกวด')
+
+    const budgetCheck = validateChallengeEntry(world.snapshot, ch.budget)
+    if (!budgetCheck.ok) {
+      throw new Error(`เกาะเกินงบแข่งขันรอบนี้: ${budgetCheck.errors.join(' · ')}`)
+    }
+
+    const allEntries = this.readJson<StoredEntry[]>(KEYS.entries, [])
+    const existingIdx = allEntries.findIndex(
+      (e) => e.challenge_id === challengeId && e.owner_id === session.userId,
+    )
+
+    let stardustAwarded = 0
+    let saved: StoredEntry
+    if (existingIdx >= 0) {
+      saved = {
+        ...allEntries[existingIdx],
+        world_id: world.id,
+        submitted_at: new Date().toISOString(),
+      }
+      allEntries[existingIdx] = saved
+    } else {
+      saved = {
+        id: uid('entry'),
+        challenge_id: challengeId,
+        world_id: world.id,
+        owner_id: session.userId,
+        elo_rating: world.elo_rating || 1200,
+        wins: 0,
+        losses: 0,
+        matches: 0,
+        submitted_at: new Date().toISOString(),
+      }
+      allEntries.push(saved)
+      stardustAwarded = ECONOMY.rewardSubmitChallenge
+      this.persistProfile({ ...session.profile, stardust: session.profile.stardust + stardustAwarded })
+    }
+
+    this.writeJson(KEYS.entries, allEntries)
+    return { entry: { ...saved, world }, stardustAwarded }
+  }
+
+  async getNextDuelMatchup(challengeId: string, recentPairKeys: string[] = []): Promise<DuelMatchup | null> {
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    const ch = challenges.find((c) => c.id === challengeId)
+    if (!ch) return null
+
+    const session = await this.getSession()
+    const entries = (await this.listChallengeEntries(challengeId)).filter(
+      (e) => !session || e.owner_id !== session.userId,
+    )
+    if (entries.length < 2) return null
+
+    const recent = new Set(recentPairKeys)
+    const pairKey = (a: string, b: string) => [a, b].sort().join('::')
+
+    // Build candidate pairs preferring close-Elo and non-recent matchups
+    const candidates: { a: ChallengeEntry; b: ChallengeEntry; score: number }[] = []
+    for (let i = 0; i < entries.length; i++) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const a = entries[i]
+        const b = entries[j]
+        const key = pairKey(a.id, b.id)
+        const eloDiff = Math.abs(a.elo_rating - b.elo_rating)
+        const penalty = recent.has(key) ? 1000 : 0
+        const score = penalty + eloDiff * 0.5 + (a.matches + b.matches) * 6 + Math.random() * 80
+        candidates.push({ a, b, score })
+      }
+    }
+    candidates.sort((x, y) => x.score - y.score)
+    const pick = candidates[0]
+    const flip = Math.random() < 0.5
+    return {
+      challenge: ch,
+      entryA: flip ? pick.b : pick.a,
+      entryB: flip ? pick.a : pick.b,
+    }
+  }
+
+  async castDuelVote(
+    challengeId: string,
+    winnerEntryId: string,
+    loserEntryId: string,
+  ): Promise<DuelVoteResult> {
+    if (winnerEntryId === loserEntryId) throw new Error('ไม่สามารถโหวตเกาะเดียวกันได้')
+
+    const session = await this.getSession()
+    const entries = this.readJson<StoredEntry[]>(KEYS.entries, [])
+    const win = entries.find((e) => e.id === winnerEntryId && e.challenge_id === challengeId)
+    const lose = entries.find((e) => e.id === loserEntryId && e.challenge_id === challengeId)
+    if (!win || !lose) throw new Error('ไม่พบคู่แข่งขันที่ต้องการโหวต')
+
+    if (session && (win.owner_id === session.userId || lose.owner_id === session.userId)) {
+      throw new Error('ไม่สามารถโหวตในคู่ที่มีเกาะของตัวเองได้')
+    }
+
+    const winBefore = win.elo_rating
+    const loseBefore = lose.elo_rating
+    const { winnerAfter, loserAfter } = computeEloUpdate(winBefore, loseBefore)
+
+    win.elo_rating = winnerAfter
+    win.wins += 1
+    win.matches += 1
+    lose.elo_rating = loserAfter
+    lose.losses += 1
+    lose.matches += 1
+    this.writeJson(KEYS.entries, entries)
+
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const winWorld = worlds.find((w) => w.id === win.world_id)
+    const loseWorld = worlds.find((w) => w.id === lose.world_id)
+    if (winWorld) winWorld.elo_rating = winnerAfter
+    if (loseWorld) loseWorld.elo_rating = loserAfter
+    this.writeJson(KEYS.worlds, worlds)
+
+    // Daily Stardust award
+    const voterKey = session?.userId ?? 'guest_local_voter'
+    const votes = this.readJson<StoredVote[]>(KEYS.votes, [])
+    const today = todayKey()
+    const dailyEarned = votes
+      .filter((v) => v.voter_id === voterKey && v.day === today)
+      .reduce((acc, v) => acc + v.stardust_awarded, 0)
+
+    const award = session ? Math.min(ECONOMY.rewardVote, Math.max(0, ECONOMY.dailyVoteCap - dailyEarned)) : 0
+
+    votes.push({
+      id: uid('vote'),
+      challenge_id: challengeId,
+      voter_id: voterKey,
+      winner_entry_id: winnerEntryId,
+      loser_entry_id: loserEntryId,
+      stardust_awarded: award,
+      day: today,
+      created_at: new Date().toISOString(),
+    })
+    this.writeJson(KEYS.votes, votes)
+
+    let newBalance = session?.profile.stardust ?? 0
+    if (session && award > 0) {
+      newBalance = session.profile.stardust + award
+      this.persistProfile({ ...session.profile, stardust: newBalance })
+    }
+
+    return {
+      winnerEntryId,
+      loserEntryId,
+      winnerTitle: winWorld?.title ?? 'Castle A',
+      loserTitle: loseWorld?.title ?? 'Castle B',
+      winnerUsername: winWorld?.owner_username ?? 'architect',
+      loserUsername: loseWorld?.owner_username ?? 'architect',
+      winnerEloBefore: winBefore,
+      winnerEloAfter: winnerAfter,
+      loserEloBefore: loseBefore,
+      loserEloAfter: loserAfter,
+      winnerAltitudeAfter: eloToSkyAltitude(winnerAfter),
+      stardustAwarded: award,
+      newStardustBalance: newBalance,
+      dailyStardustEarned: dailyEarned + award,
+    }
+  }
+
+  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนปลดล็อกของแต่งจากร้าน Stardust')
+
+    const check = canPurchaseCosmetic(itemKey, session.profile.stardust, session.profile.unlocked_items)
+    if (!check.ok || !check.item) throw new Error(check.error ?? 'ไม่สามารถปลดล็อกได้')
+
+    const nextStardust = session.profile.stardust - check.item.cost
+    const nextUnlocked = [...session.profile.unlocked_items, check.item.key]
+    this.persistProfile({ ...session.profile, stardust: nextStardust, unlocked_items: nextUnlocked })
+    return { stardust: nextStardust, unlocked_items: nextUnlocked }
+  }
+
+  async createChallenge(input: CreateChallengeInput): Promise<Challenge> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) throw new Error('ต้องใช้สิทธิ์ Admin เพื่อสร้างโจทย์แข่งขัน')
+
+    const slug = sanitizeSlug(input.slug || input.title)
+    if (slug.length < 3) throw new Error('Slug โจทย์ต้องมีอย่างน้อย 3 ตัวอักษร')
+
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    if (challenges.some((c) => c.slug === slug)) throw new Error(`มีโจทย์ slug "${slug}" อยู่แล้ว`)
+
+    const now = new Date()
+    const ch: Challenge = {
+      id: uid('ch'),
+      slug,
+      title: input.title.trim(),
+      thai_title: input.thai_title.trim() || input.title.trim(),
+      theme_prompt: input.theme_prompt.trim(),
+      recommended_weather: input.recommended_weather,
+      budget: input.budget,
+      status: 'active',
+      starts_at: now.toISOString(),
+      ends_at: new Date(now.getTime() + Math.max(1, input.durationDays) * 24 * 3600 * 1000).toISOString(),
+      created_at: now.toISOString(),
+    }
+    challenges.unshift(ch)
+    this.writeJson(KEYS.challenges, challenges)
+    return ch
+  }
+
+  async updateChallengeStatus(challengeId: string, status: ChallengeStatus): Promise<Challenge> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) throw new Error('ต้องใช้สิทธิ์ Admin')
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    const ch = challenges.find((c) => c.id === challengeId)
+    if (!ch) throw new Error('ไม่พบโจทย์นี้')
+    ch.status = status
+    this.writeJson(KEYS.challenges, challenges)
+    return ch
+  }
+
+  async finalizeChallenge(challengeId: string): Promise<{ challenge: Challenge; top3: ChallengeEntry[] }> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) throw new Error('ต้องใช้สิทธิ์ Admin เพื่อปิดรอบและแจกรางวัล')
+
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    const ch = challenges.find((c) => c.id === challengeId)
+    if (!ch) throw new Error('ไม่พบโจทย์นี้')
+
+    const ranked = await this.listChallengeEntries(challengeId)
+    const top3 = ranked.slice(0, 3)
+
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    for (const w of worlds) w.crown_rank = null
+
+    const users = this.readJson<StoredUser[]>(KEYS.users, [])
+    const payouts = [ECONOMY.rewardChampionTop1, ECONOMY.rewardChampionTop2, ECONOMY.rewardChampionTop3]
+
+    top3.forEach((entry, idx) => {
+      const rank = idx + 1
+      const w = worlds.find((x) => x.id === entry.world_id)
+      if (w) w.crown_rank = rank
+      const u = users.find((x) => x.id === entry.owner_id)
+      if (u) {
+        u.profile = this.normalizeProfile(u.profile)
+        u.profile.stardust += payouts[idx]
+        u.profile.badges = [...u.profile.badges, `Top #${rank} · ${ch.title}`]
+        if (session.userId === u.id) {
+          this.persistProfile(u.profile)
+        }
+      }
+    })
+
+    if (top3[0]) {
+      ch.winner_world_id = top3[0].world_id
+      ch.winner_title = top3[0].world.title
+      ch.winner_username = top3[0].world.owner_username
+    }
+    ch.status = 'completed'
+
+    this.writeJson(KEYS.worlds, worlds)
+    this.writeJson(KEYS.users, users)
+    this.writeJson(KEYS.challenges, challenges)
+    return { challenge: ch, top3 }
+  }
+
+  async toggleWorldVisibility(worldId: string, isPublic: boolean): Promise<PublishedWorld> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) throw new Error('ต้องใช้สิทธิ์ Admin')
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const w = worlds.find((x) => x.id === worldId)
+    if (!w) throw new Error('ไม่พบเกาะนี้')
+    w.is_public = isPublic
+    this.writeJson(KEYS.worlds, worlds)
+    return w
   }
 }

@@ -1,4 +1,4 @@
-export type WeatherPreset = 'moonlit' | 'dawn' | 'sunset' | 'storm' | 'aurora' | 'snow'
+export type WeatherPreset = 'moonlit' | 'dawn' | 'sunset' | 'storm' | 'aurora' | 'snow' | 'eclipse'
 
 export type BuildingType =
   | 'keep'
@@ -30,6 +30,10 @@ export type DecorationKind =
   | 'hot_air_balloon'
   | 'birds'
   | 'fireflies'
+  | 'sky_dragon'
+  | 'sky_beacon'
+  | 'rune_ring'
+  | 'floating_obelisk'
 
 export type TemplateId = 'starter_keep' | 'classic_clouds' | 'blank_isle'
 
@@ -149,6 +153,10 @@ export interface Profile {
   username: string
   display_name: string
   avatar_url?: string | null
+  stardust: number
+  unlocked_items: string[]
+  badges: string[]
+  is_admin: boolean
   created_at: string
 }
 
@@ -166,8 +174,98 @@ export interface PublishedWorld {
   thumbnail_data_url?: string | null
   is_public: boolean
   visit_count: number
+  elo_rating: number
+  crown_rank?: number | null
   created_at: string
   updated_at: string
+}
+
+/* ==================== PHASE 2 COMPETITION & ECONOMY ==================== */
+
+export type ChallengeStatus = 'upcoming' | 'active' | 'voting' | 'completed'
+
+export interface ChallengeBudget {
+  maxIslands: number
+  maxBuildings: number
+  maxDecorations: number
+  maxLanterns: number
+}
+
+export interface Challenge {
+  id: string
+  slug: string
+  title: string
+  thai_title: string
+  theme_prompt: string
+  recommended_weather: WeatherPreset
+  budget: ChallengeBudget
+  status: ChallengeStatus
+  starts_at: string
+  ends_at: string
+  winner_world_id?: string | null
+  winner_title?: string | null
+  winner_username?: string | null
+  created_at: string
+}
+
+export interface ChallengeEntry {
+  id: string
+  challenge_id: string
+  world_id: string
+  owner_id: string
+  world: PublishedWorld
+  elo_rating: number
+  wins: number
+  losses: number
+  matches: number
+  rank?: number
+  submitted_at: string
+}
+
+export interface DuelMatchup {
+  challenge: Challenge
+  entryA: ChallengeEntry
+  entryB: ChallengeEntry
+}
+
+export interface DuelVoteResult {
+  winnerEntryId: string
+  loserEntryId: string
+  winnerTitle: string
+  loserTitle: string
+  winnerUsername: string
+  loserUsername: string
+  winnerEloBefore: number
+  winnerEloAfter: number
+  loserEloBefore: number
+  loserEloAfter: number
+  winnerAltitudeAfter: number
+  stardustAwarded: number
+  newStardustBalance: number
+  dailyStardustEarned: number
+}
+
+export interface CosmeticItem {
+  key: string // e.g. 'decor:sky_dragon', 'weather:eclipse', 'roof:crystal'
+  category: 'decoration' | 'weather' | 'roof'
+  kind: string
+  label: string
+  thaiLabel: string
+  cost: number
+  rarity: 'rare' | 'legendary'
+  description: string
+  previewColor: string
+}
+
+export interface SkyNode {
+  world: PublishedWorld
+  rank: number
+  elo: number
+  skyAltitude: number
+  tier: 'crown' | 'upper' | 'cloud'
+  skyX: number
+  skyY: number
+  skyZ: number
 }
 
 export type SqlParam = string | number | null
@@ -219,11 +317,12 @@ export type PlacementCategory = 'building' | 'decoration' | 'lantern'
 
 export interface PlacementSpec {
   category: PlacementCategory
-  kind: string // BuildingType | DecorationKind | 'lantern'
+  kind: string
   label: string
   thaiLabel: string
   defaultColor: string
   defaultScale: number
-  edgeSnap?: boolean // e.g., waterfall snaps to island rim
-  airborne?: boolean // e.g., airship / hot_air_balloon / birds
+  edgeSnap?: boolean
+  airborne?: boolean
+  lockedKey?: string
 }

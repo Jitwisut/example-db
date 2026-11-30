@@ -1,30 +1,35 @@
 import {
   Castle,
   Compass,
+  Crown,
   Flame,
   Flower2,
+  Lock,
   Mountain,
   Plus,
   RotateCcw,
   RotateCw,
   Sparkles,
+  Trophy,
   Wind,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
+import { getCosmeticByKey, isItemUnlocked } from '../domain/cosmetics'
 import {
   BUILDING_CATALOG,
   CASTLE_DECOR_CATALOG,
   type CatalogItem,
+  LEGENDARY_CATALOG,
   LIGHT_CATALOG,
   LIVING_CATALOG,
   NATURE_CATALOG,
 } from '../engine/catalog'
 import { COLOR_PALETTE, ROOF_PALETTE } from '../engine/colors'
+import type { Challenge, WorldStats } from '../sql/types'
 import { WORLD_QUOTAS } from '../sql/validator'
-import type { WorldStats } from '../sql/types'
 
-type DockTab = 'buildings' | 'nature' | 'castle_decor' | 'living' | 'lights' | 'islands'
+type DockTab = 'buildings' | 'nature' | 'castle_decor' | 'living' | 'legendary' | 'lights' | 'islands'
 
 interface BuildDockProps {
   stats: WorldStats
@@ -32,6 +37,8 @@ interface BuildDockProps {
   activeColor: string
   activeScale: number
   isMoving: boolean
+  unlockedItems: readonly string[]
+  challengeMode: Challenge | null
   onSelectItem: (item: CatalogItem) => void
   onChangeColor: (color: string) => void
   onRotate: (deltaRad: number) => void
@@ -39,6 +46,9 @@ interface BuildDockProps {
   onCancelPlacement: () => void
   onAddIsland: () => void
   onConnectRoute: () => void
+  onOpenShop: () => void
+  onExitChallengeMode: () => void
+  onOpenArena: () => void
 }
 
 export function BuildDock({
@@ -47,6 +57,8 @@ export function BuildDock({
   activeColor,
   activeScale,
   isMoving,
+  unlockedItems,
+  challengeMode,
   onSelectItem,
   onChangeColor,
   onRotate,
@@ -54,6 +66,9 @@ export function BuildDock({
   onCancelPlacement,
   onAddIsland,
   onConnectRoute,
+  onOpenShop,
+  onExitChallengeMode,
+  onOpenArena,
 }: BuildDockProps) {
   const [tab, setTab] = useState<DockTab>('buildings')
 
@@ -66,14 +81,38 @@ export function BuildDock({
           ? CASTLE_DECOR_CATALOG
           : tab === 'living'
             ? LIVING_CATALOG
-            : tab === 'lights'
-              ? LIGHT_CATALOG
-              : []
+            : tab === 'legendary'
+              ? LEGENDARY_CATALOG
+              : tab === 'lights'
+                ? LIGHT_CATALOG
+                : []
 
-  const swatches = activeItem?.category === 'building' ? ROOF_PALETTE : COLOR_PALETTE
+  const isBuilding = activeItem?.category === 'building'
+  const bMax = challengeMode ? challengeMode.budget.maxBuildings : WORLD_QUOTAS.buildings
+  const dMax = challengeMode ? challengeMode.budget.maxDecorations : WORLD_QUOTAS.decorations
+  const lMax = challengeMode ? challengeMode.budget.maxLanterns : WORLD_QUOTAS.lanterns
+  const iMax = challengeMode ? challengeMode.budget.maxIslands : WORLD_QUOTAS.islands
 
   return (
     <div className="build-dock-wrap">
+      {challengeMode && (
+        <div className="placement-strip glass-strong" style={{ borderColor: 'rgba(242,194,123,0.55)' }}>
+          <Trophy size={14} color="#ffd85c" />
+          <span style={{ color: 'var(--warm)', fontWeight: 500 }}>
+            โหมดแข่ง: {challengeMode.thai_title}
+          </span>
+          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: stats.buildings > bMax || stats.decorations > dMax ? 'var(--danger)' : 'var(--ok)' }}>
+            เกาะ {stats.islands}/{iMax} · อาคาร {stats.buildings}/{bMax} · ของแต่ง {stats.decorations}/{dMax} · ไฟ {stats.lanterns}/{lMax}
+          </span>
+          <button className="mini-btn" onClick={onOpenArena}>
+            ส่งเข้าประกวด →
+          </button>
+          <button className="mini-btn" onClick={onExitChallengeMode}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {activeItem && (
         <div className="placement-strip glass-strong">
           <span style={{ color: 'var(--warm)', fontWeight: 500 }}>
@@ -109,15 +148,28 @@ export function BuildDock({
 
           {!isMoving && (
             <div className="swatch-row">
-              {swatches.map((s) => (
-                <button
-                  key={s.id}
-                  className={`swatch-btn ${activeColor === s.id ? 'active' : ''}`}
-                  style={{ '--c': s.hex } as React.CSSProperties}
-                  title={s.label}
-                  onClick={() => onChangeColor(s.id)}
-                />
-              ))}
+              {isBuilding
+                ? ROOF_PALETTE.map((s) => {
+                    const unlocked = isItemUnlocked(s.lockedKey, unlockedItems)
+                    return (
+                      <button
+                        key={s.id}
+                        className={`swatch-btn ${activeColor === s.id ? 'active' : ''}`}
+                        style={{ '--c': s.hex, opacity: unlocked ? 1 : 0.4 } as React.CSSProperties}
+                        title={unlocked ? s.label : `${s.label} (ปลดล็อกในร้าน Stardust)`}
+                        onClick={() => (unlocked ? onChangeColor(s.id) : onOpenShop())}
+                      />
+                    )
+                  })
+                : COLOR_PALETTE.map((s) => (
+                    <button
+                      key={s.id}
+                      className={`swatch-btn ${activeColor === s.id ? 'active' : ''}`}
+                      style={{ '--c': s.hex } as React.CSSProperties}
+                      title={s.label}
+                      onClick={() => onChangeColor(s.id)}
+                    />
+                  ))}
             </div>
           )}
 
@@ -131,30 +183,36 @@ export function BuildDock({
         <div className="dock-tabs">
           <div className="dock-tab-list" role="tablist">
             <button className={`dock-tab ${tab === 'buildings' ? 'active' : ''}`} onClick={() => setTab('buildings')}>
-              <Castle size={14} /> ปราสาท & อาคาร
+              <Castle size={14} /> ปราสาท
             </button>
             <button className={`dock-tab ${tab === 'nature' ? 'active' : ''}`} onClick={() => setTab('nature')}>
-              <Flower2 size={14} /> ธรรมชาติแฟนตาซี
+              <Flower2 size={14} /> ธรรมชาติ
             </button>
             <button
               className={`dock-tab ${tab === 'castle_decor' ? 'active' : ''}`}
               onClick={() => setTab('castle_decor')}
             >
-              <Sparkles size={14} /> ของแต่งปราสาท
+              <Sparkles size={14} /> ของแต่ง
             </button>
             <button className={`dock-tab ${tab === 'living' ? 'active' : ''}`} onClick={() => setTab('living')}>
-              <Wind size={14} /> สิ่งมีชีวิต & เรือเหาะ
+              <Wind size={14} /> มีชีวิต
+            </button>
+            <button
+              className={`dock-tab ${tab === 'legendary' ? 'active' : ''}`}
+              style={tab === 'legendary' ? undefined : { color: '#ffd878' }}
+              onClick={() => setTab('legendary')}
+            >
+              <Crown size={14} /> Legendary ✨
             </button>
             <button className={`dock-tab ${tab === 'lights' ? 'active' : ''}`} onClick={() => setTab('lights')}>
               <Flame size={14} /> แสงไฟ
             </button>
             <button className={`dock-tab ${tab === 'islands' ? 'active' : ''}`} onClick={() => setTab('islands')}>
-              <Mountain size={14} /> เกาะ & เส้นทาง
+              <Mountain size={14} /> เกาะ
             </button>
           </div>
           <div className="quota-text">
-            อาคาร {stats.buildings}/{WORLD_QUOTAS.buildings} · ของแต่ง {stats.decorations}/{WORLD_QUOTAS.decorations} ·
-            ไฟ {stats.lanterns}/{WORLD_QUOTAS.lanterns}
+            อาคาร {stats.buildings}/{bMax} · ของแต่ง {stats.decorations}/{dMax} · ไฟ {stats.lanterns}/{lMax}
           </div>
         </div>
 
@@ -163,14 +221,14 @@ export function BuildDock({
             <button
               className="dock-item"
               onClick={onAddIsland}
-              disabled={stats.islands >= WORLD_QUOTAS.islands}
+              disabled={stats.islands >= iMax}
               style={{ minWidth: 185 }}
             >
               <strong style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <Plus size={14} /> เสกเกาะลอยฟ้าใหม่
               </strong>
               <span>
-                ISLANDS {stats.islands}/{WORLD_QUOTAS.islands}
+                ISLANDS {stats.islands}/{iMax}
               </span>
             </button>
             <button
@@ -190,16 +248,22 @@ export function BuildDock({
         ) : (
           <div className="dock-items">
             {items.map((item) => {
+              const unlocked = isItemUnlocked(item.lockedKey, unlockedItems)
+              const cosmetic = item.lockedKey ? getCosmeticByKey(item.lockedKey) : undefined
               const isSelected = activeItem?.category === item.category && activeItem?.kind === item.kind && !isMoving
               return (
                 <button
                   key={`${item.category}:${item.kind}`}
                   className={`dock-item ${isSelected ? 'active' : ''}`}
-                  onClick={() => onSelectItem(item)}
-                  title={item.description}
+                  style={unlocked ? undefined : { opacity: 0.72, borderColor: 'rgba(242,194,123,0.3)' }}
+                  onClick={() => (unlocked ? onSelectItem(item) : onOpenShop())}
+                  title={unlocked ? item.description : `ปลดล็อกในร้าน Stardust (${cosmetic?.cost ?? 0} ✨)`}
                 >
-                  <strong>{item.thaiLabel}</strong>
-                  <span>{item.label}</span>
+                  <strong style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {!unlocked && <Lock size={11} color="#ffd878" />}
+                    {item.thaiLabel}
+                  </strong>
+                  <span>{unlocked ? item.label : `🔒 ${cosmetic?.cost ?? 0} ✨ Stardust`}</span>
                 </button>
               )
             })}

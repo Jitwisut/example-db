@@ -582,6 +582,225 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       })
     }
     marker(g, 'anchor', 0, 1.5, 0)
+  } else if (kind === 'sky_dragon') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#b66dff'
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.42,
+      roughness: 0.35,
+      metalness: 0.2,
+    })
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.6,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+    })
+    const dragon = new THREE.Group()
+
+    // Sculpted horned head + glowing eyes
+    const head = mesh(new THREE.ConeGeometry(0.32, 0.95, 6), bodyMat, !ctx.isGhost, false)
+    head.rotation.x = Math.PI / 2
+    head.position.set(0, 0.08, 1.35)
+    dragon.add(head)
+    for (const s of [-1, 1]) {
+      const horn = cone(0.06, 0.55, mats.brass, s * 0.16, 0.3, 1.0, 6)
+      horn.rotation.x = -0.65
+      horn.rotation.z = -s * 0.25
+      dragon.add(horn)
+    }
+
+    // Undulating spine segments
+    const segs: THREE.Mesh[] = []
+    for (let i = 0; i < 7; i++) {
+      const r = Math.max(0.08, 0.34 - i * 0.038)
+      const seg = mesh(new THREE.OctahedronGeometry(r, 1), bodyMat, !ctx.isGhost, false)
+      seg.position.set(0, 0, 0.8 - i * 0.46)
+      dragon.add(seg)
+      segs.push(seg)
+    }
+
+    // Sweeping articulated wings
+    const wingGeo = new THREE.BufferGeometry()
+    wingGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0.45, 2.5, 0.35, 0.05, 1.65, -0.1, -1.1, 0, 0, -0.55], 3),
+    )
+    wingGeo.setIndex([0, 1, 2, 0, 2, 3])
+    wingGeo.computeVertexNormals()
+    const lWing = new THREE.Mesh(wingGeo, wingMat)
+    const rWing = new THREE.Mesh(wingGeo, wingMat)
+    rWing.scale.x = -1
+    lWing.position.set(0.18, 0.1, 0.45)
+    rWing.position.set(-0.18, 0.1, 0.45)
+    dragon.add(lWing, rWing)
+
+    const aura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    aura.scale.setScalar(3.4)
+    aura.position.set(0, 0.1, 0.4)
+    dragon.add(aura)
+
+    const orbitR = 13.5 + (row.id % 3) * 2.2
+    g.add(dragon)
+    if (!ctx.isGhost) {
+      addAnim((_dt, elapsed, wind) => {
+        const a = elapsed * 0.34 * Math.max(0.85, wind * 0.65) + row.id * 1.9
+        const dy = Math.sin(elapsed * 1.1 + row.id) * 1.35
+        dragon.position.set(Math.cos(a) * orbitR, dy, Math.sin(a) * orbitR)
+        dragon.rotation.y = -a
+        dragon.rotation.z = Math.sin(elapsed * 0.8) * 0.18
+        const flap = Math.sin(elapsed * 4.6 + row.id) * 0.62
+        lWing.rotation.z = flap
+        rWing.rotation.z = -flap
+        segs.forEach((s, idx) => {
+          s.position.y = Math.sin(elapsed * 4.6 - idx * 0.65) * 0.14
+        })
+      })
+    }
+    marker(g, 'anchor', 0, 2.2, 0)
+  } else if (kind === 'sky_beacon') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffd870'
+    g.add(cyl(0.82, 1.05, 0.55, mats.stoneDark, 0, 0.28, 0, 8))
+    g.add(cyl(0.55, 0.78, 3.6, mats.stone, 0, 2.35, 0, 8))
+    g.add(cyl(0.75, 0.62, 0.28, mats.brass, 0, 4.28, 0, 12))
+    // Four brass pillars framing spinning crystal prism
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2
+      g.add(cyl(0.05, 0.05, 1.1, mats.brass, Math.cos(a) * 0.52, 4.95, Math.sin(a) * 0.52, 8))
+    }
+    g.add(cone(0.72, 0.85, mats.brass, 0, 5.9, 0, 12))
+
+    const prism = mesh(
+      new THREE.OctahedronGeometry(0.36, 0),
+      new THREE.MeshBasicMaterial({ color: col, toneMapped: false }),
+      false,
+      false,
+    )
+    prism.position.y = 4.95
+    g.add(prism)
+
+    // Towering volumetric additive sky beam
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: col,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.52, 26, 16, 1, true), beamMat)
+    beam.position.y = 18.2
+    g.add(beam)
+
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.position.y = 4.95
+    halo.scale.setScalar(3.2)
+    g.add(halo)
+
+    addAnim((dt, elapsed) => {
+      prism.rotation.y += dt * 1.4
+      prism.position.y = 4.95 + Math.sin(elapsed * 2.5) * 0.08
+      beamMat.opacity = 0.18 + Math.sin(elapsed * 2.1 + row.id) * 0.06
+    })
+    marker(g, 'anchor', 0, 6.8, 0)
+  } else if (kind === 'rune_ring') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#f2c27b'
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: col,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+    const outer = new THREE.Group()
+    const inner = new THREE.Group()
+    outer.add(new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.055, 8, 72), ringMat).rotateX(Math.PI / 2))
+    inner.add(new THREE.Mesh(new THREE.TorusGeometry(8.5, 0.035, 8, 64), ringMat).rotateX(Math.PI / 2))
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2
+      const tick = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), ringMat)
+      tick.position.set(Math.cos(a) * 9.6, 0, Math.sin(a) * 9.6)
+      outer.add(tick)
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const tick = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.22), ringMat)
+      tick.position.set(Math.cos(a) * 8.5, 0, Math.sin(a) * 8.5)
+      inner.add(tick)
+    }
+    outer.position.y = 1.6
+    inner.position.y = 1.2
+    g.add(outer, inner)
+    addAnim((dt, elapsed) => {
+      outer.rotation.y += dt * 0.22
+      inner.rotation.y -= dt * 0.35
+      outer.position.y = 1.6 + Math.sin(elapsed * 1.1) * 0.22
+      inner.position.y = 1.2 + Math.cos(elapsed * 1.3) * 0.2
+    })
+    marker(g, 'anchor', 0, 2.4, 0)
+  } else if (kind === 'floating_obelisk') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#7be8ff'
+    g.add(box(1.1, 0.28, 1.1, mats.stoneDark, 0, 0.14, 0))
+    const core = mesh(
+      new THREE.OctahedronGeometry(0.26, 0),
+      new THREE.MeshBasicMaterial({ color: col, toneMapped: false }),
+      false,
+      false,
+    )
+    core.position.y = 1.5
+    g.add(core)
+
+    const p1 = box(0.66, 0.9, 0.66, mats.stone, 0, 0.9, 0)
+    const p2 = box(0.56, 0.85, 0.56, mats.stone, 0, 2.1, 0)
+    const p3 = cone(0.42, 0.95, mats.stoneDark, 0, 3.25, 0, 4)
+    p3.rotation.y = Math.PI / 4
+    g.add(p1, p2, p3)
+
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.position.y = 1.5
+    halo.scale.setScalar(2.2)
+    g.add(halo)
+
+    addAnim((dt, elapsed) => {
+      core.rotation.y += dt * 1.8
+      p1.position.y = 0.9 + Math.sin(elapsed * 1.8 + row.id) * 0.08
+      p2.position.y = 2.1 + Math.sin(elapsed * 1.8 + row.id + 1.0) * 0.12
+      p3.position.y = 3.25 + Math.sin(elapsed * 1.8 + row.id + 2.0) * 0.15
+      p2.rotation.y += dt * 0.25
+    })
+    marker(g, 'anchor', 0, 3.9, 0)
   } else {
     // fireflies (default fallback)
     const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffd670'
@@ -626,4 +845,36 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
   }
 
   return { group: g, cleanupAnimators }
+}
+
+/** Floating golden/silver/bronze crown bobbing above Top 3 Champion Castles */
+export function buildChampionCrownMesh(rank: number, TEX: TextureBundle): THREE.Group {
+  const g = new THREE.Group()
+  const hex = rank === 1 ? '#ffd85c' : rank === 2 ? '#d6e4ff' : '#f0a668'
+  const crownMat = new THREE.MeshBasicMaterial({ color: hex, toneMapped: false })
+
+  const band = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.11, 8, 28), crownMat)
+  band.rotation.x = Math.PI / 2
+  g.add(band)
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.68, 6), crownMat)
+    spike.position.set(Math.cos(a) * 1.15, 0.36, Math.sin(a) * 1.15)
+    g.add(spike)
+  }
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: TEX.glow,
+      color: hex,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  )
+  halo.scale.setScalar(5.2)
+  g.add(halo)
+  return g
 }

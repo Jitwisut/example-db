@@ -1,8 +1,15 @@
 import type {
   ActionLogRow,
+  Challenge,
+  ChallengeBudget,
+  ChallengeEntry,
+  ChallengeStatus,
+  DuelMatchup,
+  DuelVoteResult,
   GuestLantern,
   Profile,
   PublishedWorld,
+  WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
 
@@ -26,6 +33,16 @@ export interface ReleaseLanternInput {
   authorName: string
   message: string
   color: string
+}
+
+export interface CreateChallengeInput {
+  slug: string
+  title: string
+  thai_title: string
+  theme_prompt: string
+  recommended_weather: WeatherPreset
+  budget: ChallengeBudget
+  durationDays: number
 }
 
 export interface DraftBundle {
@@ -81,11 +98,28 @@ export interface CloudRepository {
   getMyWorlds(): Promise<PublishedWorld[]>
   getWorldBySlug(slug: string): Promise<PublishedWorld | null>
   getWorldByUsername(username: string): Promise<PublishedWorld | null>
-  listPublicWorlds(sort?: 'recent' | 'popular'): Promise<PublishedWorld[]>
+  listPublicWorlds(sort?: 'recent' | 'popular' | 'elo'): Promise<PublishedWorld[]>
   incrementVisit(worldId: string): Promise<void>
 
   // Guest Lanterns
   listGuestLanterns(worldId: string): Promise<GuestLantern[]>
   releaseGuestLantern(worldId: string, input: ReleaseLanternInput): Promise<GuestLantern>
   deleteGuestLantern(worldId: string, lanternId: string): Promise<void>
+
+  // Phase 2: Shared Sky, Weekly Build-Off, Blind 1v1 Duel, Stardust Shop & Admin
+  listSharedSkyWorlds(limit?: number): Promise<PublishedWorld[]>
+  listChallenges(): Promise<Challenge[]>
+  getActiveChallenge(): Promise<Challenge | null>
+  listChallengeEntries(challengeId: string): Promise<ChallengeEntry[]>
+  submitChallengeEntry(challengeId: string, worldId: string): Promise<{ entry: ChallengeEntry; stardustAwarded: number }>
+  getNextDuelMatchup(challengeId: string, recentPairKeys?: string[]): Promise<DuelMatchup | null>
+  castDuelVote(challengeId: string, winnerEntryId: string, loserEntryId: string): Promise<DuelVoteResult>
+  unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }>
+
+  // Admin
+  createChallenge(input: CreateChallengeInput): Promise<Challenge>
+  updateChallengeStatus(challengeId: string, status: ChallengeStatus): Promise<Challenge>
+  finalizeChallenge(challengeId: string): Promise<{ challenge: Challenge; top3: ChallengeEntry[] }>
+  toggleWorldVisibility(worldId: string, isPublic: boolean): Promise<PublishedWorld>
+  toggleDevAdmin?(): Promise<AuthSession | null>
 }

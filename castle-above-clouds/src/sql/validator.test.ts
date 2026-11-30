@@ -1,7 +1,7 @@
 import initSqlJs from 'sql.js'
 import { describe, expect, it } from 'vitest'
 import { createDbFromTemplate, readSnapshot } from './engine'
-import { WORLD_QUOTAS, validateSnapshot } from './validator'
+import { WORLD_QUOTAS, validateChallengeEntry, validateSnapshot } from './validator'
 
 describe('World snapshot quota & integrity validator', () => {
   it('accepts valid starter template snapshots', async () => {
@@ -59,5 +59,33 @@ describe('World snapshot quota & integrity validator', () => {
     expect(tooBig.ok).toBe(false)
     expect(tooBig.errors.some((e) => e.includes('ขนาดข้อมูลเกินขีดจำกัด'))).toBe(true)
     db.close()
+  })
+
+  it('enforces Weekly Build-Off challenge budgets and accepts eclipse weather', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const eclipseValid = validateSnapshot({ ...snap, meta: { ...snap.meta, weather: 'eclipse' } })
+    expect(eclipseValid.ok).toBe(true)
+
+    const passBudget = validateChallengeEntry(snap, {
+      maxIslands: 3,
+      maxBuildings: 15,
+      maxDecorations: 25,
+      maxLanterns: 15,
+    })
+    expect(passBudget.ok).toBe(true)
+
+    const failBudget = validateChallengeEntry(snap, {
+      maxIslands: 1,
+      maxBuildings: 2,
+      maxDecorations: 2,
+      maxLanterns: 1,
+    })
+    expect(failBudget.ok).toBe(false)
+    expect(failBudget.usage.buildings.over).toBe(true)
+    expect(failBudget.usage.decorations.over).toBe(true)
   })
 })
