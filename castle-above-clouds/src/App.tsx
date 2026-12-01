@@ -3,6 +3,7 @@ import {
   CloudLightning,
   CloudSnow,
   Compass,
+  Cpu,
   Crown,
   Flame,
   Globe,
@@ -25,22 +26,37 @@ import {
   Trophy,
   Undo2,
   User,
+  Volume2,
+  VolumeX,
+  Wand2,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppRoute, navigateTo, parseRoute } from './app/router'
 import { isItemUnlocked } from './domain/cosmetics'
 import { layoutSharedSky } from './domain/elo'
+import { TriggerRuntime } from './domain/triggers'
+import { ProceduralAudioEngine } from './engine/audio'
 import { CastleSceneController, type PlacementCommitPayload } from './engine/CastleSceneController'
 import { type CatalogItem, findCatalogItem } from './engine/catalog'
 import { WEATHER_LIST } from './engine/weather'
 import { type AuthSession, getRepository, sanitizeSlug } from './services'
+import {
+  BLITZ_THEMES,
+  SkyBlitzController,
+  createBlitzStarterSnapshot,
+  generateRoomCode,
+  sanitizeRoomCode,
+} from './services/realtimeBlitz'
 import { CastleDbClient } from './sql/client'
 import { exportSqlScroll } from './sql/engine'
 import { planQuery } from './sql/queryPlanner'
 import type {
   ActionLogRow,
+  BlitzRoomState,
   Challenge,
   ChallengeEntry,
   CosmeticItem,
@@ -48,19 +64,28 @@ import type {
   DuelVoteResult,
   EntitySelection,
   GuestLantern,
+  MagicSpellResult,
   PublishedWorld,
+  SkyBridge,
+  SkyGuild,
   SkyNode,
   StatementResult,
   TableSchemaInfo,
   TemplateId,
+  TriggerEventType,
   WeatherPreset,
   WorldSnapshot,
+  WorldTriggerRow,
 } from './sql/types'
 import { computeWorldStats } from './sql/validator'
 import { ArchitectRuneDrawer } from './ui/ArchitectRuneDrawer'
+import { BlitzOverlay } from './ui/BlitzOverlay'
 import { BuildDock } from './ui/BuildDock'
 import { CloudDuelOverlay } from './ui/CloudDuelOverlay'
+import { GuildBridgeModal } from './ui/GuildBridgeModal'
 import { InspectorPopover } from './ui/InspectorPopover'
+import { LivingTriggersDrawer } from './ui/LivingTriggersDrawer'
+import { MagicWandBar } from './ui/MagicWandBar'
 import { AuthShareModal, CaptureModal, ExploreModal, GuestLanternModal, TemplateModal } from './ui/Modals'
 import { AdminPanelModal, ArenaModal, ShopModal } from './ui/Phase2Modals'
 import { CrownHorizonPopup, SharedSkyHud } from './ui/SharedSkyHud'
@@ -147,6 +172,36 @@ export function App() {
   const [shopOpen, setShopOpen] = useState(false)
   const [adminOpen, setAdminOpen] = useState(false)
 
+  // Phase 3: Magic Wand, Living Triggers, Sky Bridges & Guilds, Sky Blitz & Procedural Audio
+  const [wandOpen, setWandOpen] = useState(false)
+  const [externalRuneSql, setExternalRuneSql] = useState<{ sql: string; seq: number } | null>(null)
+  const [triggersOpen, setTriggersOpen] = useState(false)
+  const triggerRuntimeRef = useRef<TriggerRuntime>(new TriggerRuntime())
+
+  const [skyBridges, setSkyBridges] = useState<SkyBridge[]>([])
+  const [skyGuilds, setSkyGuilds] = useState<SkyGuild[]>([])
+  const [myWorlds, setMyWorlds] = useState<PublishedWorld[]>([])
+  const [socialModal, setSocialModal] = useState<{ open: boolean; tab: 'bridges' | 'guilds'; targetWorldId: string | null }>({
+    open: false,
+    tab: 'bridges',
+    targetWorldId: null,
+  })
+  const [activeGuildFilter, setActiveGuildFilter] = useState<string | null>(null)
+
+  const blitzSelfIdRef = useRef<string>(`p_${Math.random().toString(36).slice(2, 9)}`)
+  const blitzRef = useRef<SkyBlitzController | null>(null)
+  const [blitzState, setBlitzState] = useState<BlitzRoomState | null>(null)
+  const [blitzRunNonce, setBlitzRunNonce] = useState(0)
+
+  const audioRef = useRef<ProceduralAudioEngine | null>(null)
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('cac_audio_muted_v1') === '1'
+    } catch {
+      return false
+    }
+  })
+
   const [exploreWorlds, setExploreWorlds] = useState<PublishedWorld[]>([])
   const [exploreLoading, setExploreLoading] = useState(false)
   const [exploreSort, setExploreSort] = useState<'popular' | 'recent'>('popular')
@@ -162,9 +217,15 @@ export function App() {
   const isHomeHero = route.kind === 'home'
   const isSkyMode = route.kind === 'sky'
   const isDuelMode = route.kind === 'duel'
-  const isBuilderMode = !isHomeHero && !isVisitorMode && !isSkyMode && !isDuelMode
+  const isBlitzMode = route.kind === 'blitz'
+  const isBuilderMode = !isHomeHero && !isVisitorMode && !isSkyMode && !isDuelMode && !isBlitzMode
+  const canEditIsland = isBuilderMode || (isBlitzMode && blitzState?.phase === 'building')
   const isOwnerOfPublished = Boolean(session && publishedWorld && session.userId === publishedWorld.owner_id)
   const unlockedItems = session?.profile.unlocked_items ?? []
+  const snapshotRef = useRef<WorldSnapshot | null>(null)
+  snapshotRef.current = snapshot
+  const isVisitorRef = useRef(isVisitorMode)
+  isVisitorRef.current = isVisitorMode
 
   const stats = useMemo(
     () =>
@@ -197,6 +258,104 @@ export function App() {
   useEffect(() => {
     repo.getSession().then(setSession).catch(() => {})
     return repo.onAuthChange(setSession)
+  }, [repo])
+
+  // Procedural Web Audio lifecycle (unlock on first user gesture)
+  useEffect(() => {
+    const engine = new ProceduralAudioEngine()
+    audioRef.current = engine
+    setAudioMuted(engine.isMuted())
+    const unlockOnce = () => {
+      engine.unlock()
+      window.removeEventListener('pointerdown', unlockOnce)
+      window.removeEventListener('keydown', unlockOnce)
+    }
+    window.addEventListener('pointerdown', unlockOnce, { passive: true })
+    window.addEventListener('keydown', unlockOnce, { passive: true })
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce)
+      window.removeEventListener('keydown', unlockOnce)
+      engine.dispose()
+      audioRef.current = null
+    }
+  }, [])
+
+  // Keep ambient audio matched to active weather
+  useEffect(() => {
+    if (snapshot?.meta.weather) {
+      audioRef.current?.setWeather(snapshot.meta.weather)
+    }
+  }, [snapshot?.meta.weather])
+
+  // Dispatch Living Triggers reactively in /build and /visit/:slug
+  const fireLivingTriggers = useCallback(
+    async (
+      eventType: TriggerEventType,
+      ctx: { weather?: WeatherPreset } = {},
+      opts: { snapshotOverride?: WorldSnapshot; singleTrigger?: WorldTriggerRow; ignoreCooldown?: boolean } = {},
+    ) => {
+      const db = dbRef.current
+      const scene = sceneRef.current
+      const snap = opts.snapshotOverride ?? snapshotRef.current
+      if (!db || !scene || !snap) return
+      const list = opts.singleTrigger ? [opts.singleTrigger] : (snap.triggers ?? [])
+      if (list.length === 0) return
+
+      const outcomes = await triggerRuntimeRef.current.dispatch(
+        eventType,
+        list,
+        async (sql, tr) => {
+          const res = await db.runSql(sql, undefined, {
+            source: 'trigger',
+            summary: `Trigger: ${tr.name}`,
+            skipLog: true,
+          })
+          if (res.ok) {
+            setSnapshot(res.snapshot)
+            scene.applySnapshot(res.snapshot, { animate: true })
+            setLastSqlTick(`⚡ ${tr.name}: ${sql.replace(/\s+/g, ' ').slice(0, 72)}`)
+            if (!isVisitorRef.current && !blitzRef.current) {
+              repo.saveLocalDraft(res.snapshot, res.actionLog)
+            }
+          }
+          return { ok: res.ok, error: res.run.error }
+        },
+        ctx,
+        { ignoreCooldown: opts.ignoreCooldown },
+      )
+
+      const fired = outcomes.filter((o) => o.ok)
+      if (fired.length > 0) {
+        audioRef.current?.playTriggerFire()
+        notify(`⚡ Living Trigger: ${fired.map((f) => f.trigger.name).join(', ')}`)
+      }
+    },
+    [notify, repo],
+  )
+
+  // Periodic 15-second Living Trigger timer
+  useEffect(() => {
+    if (!isBuilderMode && !isVisitorMode) return
+    const hasTimerTrigger = Boolean(
+      snapshot?.triggers?.some((t) => t.enabled && t.event_type === 'on_timer_15s'),
+    )
+    if (!hasTimerTrigger) return
+    const id = setInterval(() => {
+      void fireLivingTriggers('on_timer_15s')
+    }, 15000)
+    return () => clearInterval(id)
+  }, [isBuilderMode, isVisitorMode, snapshot?.triggers, fireLivingTriggers])
+
+  const refreshSocialSkyData = useCallback(async () => {
+    const [bridges, guilds, mine] = await Promise.all([
+      repo.listSkyBridges(),
+      repo.listSkyGuilds(),
+      repo.getMyWorlds().catch(() => []),
+    ])
+    setSkyBridges(bridges)
+    setSkyGuilds(guilds)
+    setMyWorlds(mine)
+    return { bridges, guilds }
   }, [repo])
 
   const refreshSharedSkyData = useCallback(async () => {
@@ -268,7 +427,11 @@ export function App() {
       setCanRedo(res.canRedo)
       setLastSqlTick(res.sqlText)
       scene.applySnapshot(res.snapshot, { animate: true })
-      if (!isVisitorMode) repo.saveLocalDraft(res.snapshot, res.actionLog)
+      if (blitzRef.current) {
+        blitzRef.current.updateSelfSnapshot(res.snapshot)
+      } else if (!isVisitorMode) {
+        repo.saveLocalDraft(res.snapshot, res.actionLog)
+      }
       return res
     },
     [isVisitorMode, notify, repo],
@@ -277,7 +440,7 @@ export function App() {
   // Handle placement commit coming from Three.js pointer click
   const commitPlacementRef = useRef<(payload: PlacementCommitPayload) => void>(() => {})
   commitPlacementRef.current = async (payload) => {
-    if (!isBuilderMode) return
+    if (!canEditIsland) return
     const { item, islandId, x, z, yOffset, rotY, scale, color, movingEntity } = payload
 
     if (movingEntity) {
@@ -287,6 +450,7 @@ export function App() {
           [islandId, x, z, rotY, movingEntity.id],
           `ย้ายอาคาร #${movingEntity.id}`,
         )
+        audioRef.current?.playPlace()
         notify('ย้ายตำแหน่งอาคารแล้ว')
       } else if (movingEntity.table === 'decorations') {
         await commitUiMutation(
@@ -294,6 +458,7 @@ export function App() {
           [islandId, x, z, yOffset, rotY, movingEntity.id],
           `ย้ายของตกแต่ง #${movingEntity.id}`,
         )
+        audioRef.current?.playPlace()
         notify('ย้ายตำแหน่งของตกแต่งแล้ว')
       }
       setActivePlaceItem(null)
@@ -307,6 +472,7 @@ export function App() {
         [islandId, item.label, item.kind, color, x, z, rotY, scale],
         `วาง ${item.thaiLabel}`,
       )
+      audioRef.current?.playPlace()
       notify(`วาง ${item.thaiLabel} บนเกาะแล้ว ✨`)
     } else if (item.category === 'decoration') {
       await commitUiMutation(
@@ -314,6 +480,7 @@ export function App() {
         [islandId, item.kind, color, x, z, yOffset, rotY, scale],
         `ตกแต่ง ${item.thaiLabel}`,
       )
+      audioRef.current?.playPlace()
       notify(`เพิ่ม ${item.thaiLabel} แล้ว ✨`)
     } else if (item.category === 'lantern') {
       await commitUiMutation(
@@ -321,9 +488,13 @@ export function App() {
         [islandId, color, x, z],
         `วางเสาตะเกียงสี ${color}`,
       )
+      audioRef.current?.playLantern()
       notify(`จุดตะเกียงสี ${color} แล้ว`)
     }
   }
+
+  const fireTriggerRef = useRef(fireLivingTriggers)
+  fireTriggerRef.current = fireLivingTriggers
 
   // Boot Three.js + SQLite Worker once
   useEffect(() => {
@@ -337,6 +508,10 @@ export function App() {
         if (sel) {
           setSelectedGuestLantern(null)
           setSelectedSkyNode(null)
+          if (sel.table === 'lanterns') {
+            audioRef.current?.playLantern()
+            void fireTriggerRef.current('on_lantern_click')
+          }
         }
       },
       onSelectGuestLantern: (gl) => {
@@ -344,6 +519,7 @@ export function App() {
         if (gl) {
           setSelection(null)
           setSelectedSkyNode(null)
+          audioRef.current?.playLantern()
         }
       },
       onSelectSkyNode: (node) => {
@@ -365,6 +541,8 @@ export function App() {
     setReady(true)
 
     return () => {
+      blitzRef.current?.dispose()
+      blitzRef.current = null
       scene.dispose()
       db.dispose()
       sceneRef.current = null
@@ -387,6 +565,16 @@ export function App() {
       setSelectedSkyNode(null)
       setTimeLapseOpen(false)
       setTimeLapsePlaying(false)
+      setWandOpen(false)
+      setTriggersOpen(false)
+      triggerRuntimeRef.current.resetCooldowns()
+
+      // Clean up any previous Sky Blitz controller when leaving or changing room
+      if (blitzRef.current) {
+        blitzRef.current.dispose()
+        blitzRef.current = null
+        setBlitzState(null)
+      }
 
       // Route-triggered modals
       setExploreOpen(route.kind === 'explore')
@@ -397,8 +585,11 @@ export function App() {
       // Dedicated Phase 2 Full-Screen 3D Modes
       if (route.kind === 'sky') {
         setRuneOpen(false)
-        const nodes = await refreshSharedSkyData()
-        if (!cancelled) scene.enterSharedSkyMode(nodes)
+        const [nodes, social] = await Promise.all([refreshSharedSkyData(), refreshSocialSkyData()])
+        if (!cancelled) {
+          scene.enterSharedSkyMode(nodes)
+          scene.syncSharedSkySocial(social.bridges, social.guilds, activeGuildFilter)
+        }
         return
       }
 
@@ -406,6 +597,44 @@ export function App() {
         setRuneOpen(false)
         const ch = await refreshChallengesData()
         if (!cancelled) await loadNextDuel(ch)
+        return
+      }
+
+      // Dedicated Phase 3 Real-Time 10-Minute Sky Blitz Mode (/blitz)
+      if (route.kind === 'blitz') {
+        setRuneOpen(false)
+        const roomCode = route.roomCode ? sanitizeRoomCode(route.roomCode) : generateRoomCode()
+        const theme = BLITZ_THEMES[0]
+        const myName = session?.profile.display_name || session?.profile.username || 'Sky Architect'
+        const starter = createBlitzStarterSnapshot(`${myName}'s Keep`, theme.recommendedWeather)
+        const opened = await db.openSnapshot(starter, [])
+        if (cancelled) return
+        setPublishedWorld(null)
+        setGuestLanterns([])
+        scene.syncGuestLanterns([], false)
+        scene.setChampionCrown(null)
+        setSnapshot(opened.snapshot)
+        setActionLog(opened.actionLog)
+        setCanUndo(false)
+        setCanRedo(false)
+        scene.applySnapshot(opened.snapshot, { animate: false })
+
+        const supaClient = (repo.getRealtimeClient?.() as SupabaseClient | null) ?? null
+        const ctrl = new SkyBlitzController({
+          roomCode,
+          selfId: blitzSelfIdRef.current,
+          selfName: myName,
+          initialSnapshot: opened.snapshot,
+          theme,
+          durationSec: 180,
+          botsEnabled: true,
+          supabaseClient: supaClient,
+          onStateChange: (next) => setBlitzState(next),
+        })
+        blitzRef.current = ctrl
+        const initial = ctrl.getState()
+        setBlitzState(initial)
+        scene.enterBlitzMode(initial.players, blitzSelfIdRef.current, initial.theme.recommendedWeather)
         return
       }
 
@@ -441,6 +670,8 @@ export function App() {
         if (!cancelled) {
           setGuestLanterns(gls)
           scene.syncGuestLanterns(gls, false)
+          // Fire host's on_visit Living Triggers ephemerally for the visitor!
+          void fireTriggerRef.current('on_visit', {}, { snapshotOverride: opened.snapshot })
         }
         return
       }
@@ -491,7 +722,56 @@ export function App() {
     return () => {
       cancelled = true
     }
-  }, [ready, route, repo, notify, refreshSharedSkyData, refreshChallengesData, loadNextDuel])
+  }, [
+    ready,
+    route,
+    blitzRunNonce,
+    repo,
+    notify,
+    refreshSharedSkyData,
+    refreshSocialSkyData,
+    refreshChallengesData,
+    loadNextDuel,
+  ])
+
+  // Sync Shared Sky 3D bridges & guild halos whenever social state or guild filter updates
+  useEffect(() => {
+    if (isSkyMode) {
+      sceneRef.current?.syncSharedSkySocial(skyBridges, skyGuilds, activeGuildFilter)
+    }
+  }, [isSkyMode, skyBridges, skyGuilds, activeGuildFilter])
+
+  // Sync 3D Sky Blitz opponent islands, tour camera focus, final 10s ticks & match reward
+  useEffect(() => {
+    if (!isBlitzMode || !blitzState) return
+    sceneRef.current?.syncBlitzPlayers(blitzState.players, blitzSelfIdRef.current)
+    if (blitzState.phase === 'building' && blitzState.remainingSec <= 10 && blitzState.remainingSec > 0) {
+      audioRef.current?.playBlitzTick(blitzState.remainingSec <= 3)
+    }
+    if (blitzState.phase === 'touring') {
+      sceneRef.current?.cancelPlacement(false)
+      setWandOpen(false)
+      const target = blitzState.players[blitzState.tourIndex]
+      if (target) {
+        sceneRef.current?.focusBlitzPlayer(target.id, blitzSelfIdRef.current)
+      }
+    }
+    if (blitzState.phase === 'results' && !blitzState.rewardClaimed && blitzRef.current) {
+      audioRef.current?.playFanfare()
+      const ranked = blitzRef.current.getRankedPlayers()
+      const myIdx = ranked.findIndex((p) => p.id === blitzSelfIdRef.current)
+      const placement = myIdx >= 0 ? myIdx + 1 : ranked.length
+      blitzRef.current.markRewardClaimed(0)
+      repo
+        .awardBlitzReward(placement, ranked.length)
+        .then(async ({ stardustAwarded }) => {
+          blitzRef.current?.markRewardClaimed(stardustAwarded)
+          const fresh = await repo.getSession()
+          if (fresh) setSession(fresh)
+        })
+        .catch(() => {})
+    }
+  }, [isBlitzMode, blitzState, repo])
 
   // Refresh challenges whenever Arena or Admin modal opens
   useEffect(() => {
@@ -562,14 +842,19 @@ export function App() {
     }
     if (isVisitorMode) {
       sceneRef.current?.setWeather(preset)
-      setSnapshot((s) => (s ? { ...s, meta: { ...s.meta, weather: preset } } : s))
+      const nextSnap = snapshot ? { ...snapshot, meta: { ...snapshot.meta, weather: preset } } : snapshot
+      setSnapshot(nextSnap)
+      if (nextSnap) void fireLivingTriggers('on_weather_change', { weather: preset }, { snapshotOverride: nextSnap })
       return
     }
-    await commitUiMutation(
+    const res = await commitUiMutation(
       "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', ?);",
       [preset],
       `เปลี่ยนอากาศเป็น ${preset}`,
     )
+    if (res?.ok) {
+      void fireLivingTriggers('on_weather_change', { weather: preset }, { snapshotOverride: res.snapshot })
+    }
   }
 
   const handleTitleCommit = async (newTitle: string) => {
@@ -646,6 +931,33 @@ export function App() {
     }
   }
 
+  const handleExecuteMagicSpell = async (spell: MagicSpellResult) => {
+    const db = dbRef.current
+    const scene = sceneRef.current
+    if (!db || !scene || !spell.ok || !spell.sql) return
+    const res = await db.runSql(spell.sql, undefined, {
+      source: 'wand',
+      summary: spell.summary,
+    })
+    if (!res.ok) {
+      notify(res.run.error ?? 'ร่ายคาถาไม่สำเร็จ', true)
+      return
+    }
+    setSnapshot(res.snapshot)
+    setActionLog(res.actionLog)
+    setCanUndo(res.canUndo)
+    setCanRedo(res.canRedo)
+    setLastSqlTick(`🪄 ${spell.summary}`)
+    scene.applySnapshot(res.snapshot, { animate: true })
+    audioRef.current?.playSpellCast()
+    if (blitzRef.current) {
+      blitzRef.current.updateSelfSnapshot(res.snapshot, true)
+    } else if (isBuilderMode) {
+      repo.saveLocalDraft(res.snapshot, res.actionLog)
+    }
+    notify(`🪄 ${spell.explanation} (${spell.statementsCount} คำสั่ง SQL)`)
+  }
+
   const handleRunSql = async (sql: string) => {
     const db = dbRef.current
     const scene = sceneRef.current
@@ -662,7 +974,8 @@ export function App() {
       setCanUndo(res.canUndo)
       setCanRedo(res.canRedo)
       scene.applySnapshot(res.snapshot, { animate: true })
-      if (isBuilderMode) repo.saveLocalDraft(res.snapshot, res.actionLog)
+      if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
+      else if (isBuilderMode) repo.saveLocalDraft(res.snapshot, res.actionLog)
 
       if (!res.ok) {
         setSqlErr(true)
@@ -701,7 +1014,8 @@ export function App() {
     setCanUndo(res.canUndo)
     setCanRedo(res.canRedo)
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
-    repo.saveLocalDraft(res.snapshot, res.actionLog)
+    if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
+    else repo.saveLocalDraft(res.snapshot, res.actionLog)
     if (res.undone) notify(`ย้อนกลับ: ${res.undone}`)
   }
 
@@ -713,7 +1027,8 @@ export function App() {
     setCanUndo(res.canUndo)
     setCanRedo(res.canRedo)
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
-    repo.saveLocalDraft(res.snapshot, res.actionLog)
+    if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
+    else repo.saveLocalDraft(res.snapshot, res.actionLog)
     if (res.redone) notify(`ทำซ้ำ: ${res.redone}`)
   }
 
@@ -822,13 +1137,21 @@ export function App() {
         </div>
 
         <div className="top-group">
-          {/* Phase 2 Core Navigation */}
+          {/* Phase 2 + 3 Core Navigation */}
           <button
             className={`pill-btn ${isSkyMode ? 'primary' : ''}`}
             onClick={() => navigateTo('/sky')}
-            title="ทะเลเมฆรวม 3D (Altitude = Ranking)"
+            title="ทะเลเมฆรวม 3D (Altitude = Ranking + Sky Bridges & Guilds)"
           >
             <Globe size={14} /> ทะเลเมฆรวม
+          </button>
+
+          <button
+            className={`pill-btn ${isBlitzMode ? 'primary' : ''}`}
+            onClick={() => navigateTo('/blitz')}
+            title="10-Minute Sky Blitz แข่งสร้างปราสาทสดเรียลไทม์"
+          >
+            <Zap size={14} color={isBlitzMode ? undefined : '#7be8ff'} /> Sky Blitz
           </button>
 
           <button
@@ -855,6 +1178,18 @@ export function App() {
             ✨ {session ? session.profile.stardust : 'Shop'}
           </button>
 
+          <button
+            className="pill-btn icon-only"
+            onClick={() => {
+              const nextMuted = audioRef.current?.toggleMuted() ?? !audioMuted
+              setAudioMuted(nextMuted)
+              notify(nextMuted ? 'ปิดเสียงบรรยากาศแล้ว 🔇' : 'เปิดเสียงบรรยากาศและเอฟเฟกต์แล้ว 🔊')
+            }}
+            title={audioMuted ? 'เปิดเสียงบรรยากาศ & เอฟเฟกต์' : 'ปิดเสียงบรรยากาศ & เอฟเฟกต์'}
+          >
+            {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} color="#7be8ff" />}
+          </button>
+
           {isBuilderMode && (
             <>
               <button className="pill-btn icon-only" disabled={!canUndo} onClick={handleUndo} title="ย้อนกลับ (Undo)">
@@ -862,6 +1197,20 @@ export function App() {
               </button>
               <button className="pill-btn icon-only" disabled={!canRedo} onClick={handleRedo} title="ทำซ้ำ (Redo)">
                 <Redo2 size={14} />
+              </button>
+              <button
+                className={`pill-btn wand ${wandOpen ? 'active' : ''}`}
+                onClick={() => setWandOpen((v) => !v)}
+                title="AI-to-SQL Magic Wand เสกปราสาทด้วยภาษาไทย/อังกฤษ"
+              >
+                <Wand2 size={14} /> Magic Wand
+              </button>
+              <button
+                className={`pill-btn ${triggersOpen ? 'primary' : ''}`}
+                onClick={() => setTriggersOpen((v) => !v)}
+                title="Living Triggers กฎเวทมนตร์อัตโนมัติของปราสาท"
+              >
+                <Cpu size={14} /> Triggers ({snapshot?.triggers?.length ?? 0})
               </button>
               <button
                 className={`pill-btn rune ${runeOpen ? 'active' : ''}`}
@@ -920,29 +1269,95 @@ export function App() {
             <button className="hero-btn primary" onClick={() => navigateTo('/build')}>
               <Sparkles size={16} /> เริ่มสร้างปราสาทเลย
             </button>
+            <button className="hero-btn" onClick={() => navigateTo('/blitz')}>
+              <Zap size={16} /> แข่งสด Sky Blitz
+            </button>
             <button className="hero-btn" onClick={() => navigateTo('/sky')}>
-              <Globe size={16} /> บินชมทะเลเมฆรวม 3D
+              <Globe size={16} /> ทะเลเมฆรวม 3D
             </button>
             <button className="hero-btn" onClick={() => navigateTo('/duel')}>
-              <Swords size={16} /> โหวต 1v1 รับ Stardust
+              <Swords size={16} /> โหวต 1v1
             </button>
           </div>
         </section>
       )}
 
-      {/* Phase 2: Shared Sky HUD (/sky) */}
+      {/* Phase 2 + 3: Shared Sky HUD (/sky) */}
       {isSkyMode && (
         <SharedSkyHud
           nodes={skyNodes}
           selectedNode={selectedSkyNode}
           myUsername={session?.profile.username}
+          bridges={skyBridges}
+          guilds={skyGuilds}
+          activeGuildFilter={activeGuildFilter}
           onSelectNode={setSelectedSkyNode}
           onFocusNode={(wid) => sceneRef.current?.focusSkyNode(wid)}
           onFocusCrownRing={() => sceneRef.current?.focusCrownRing()}
           onFocusAllSky={() => sceneRef.current?.focusAllSky()}
           onVisitWorld={(slug) => navigateTo(`/visit/${slug}`)}
+          onOpenSocialModal={(tab, targetWorldId) => {
+            void refreshSocialSkyData()
+            setSocialModal({ open: true, tab, targetWorldId: targetWorldId ?? null })
+          }}
+          onClearGuildFilter={() => setActiveGuildFilter(null)}
           onEnterDuel={() => navigateTo('/duel')}
           onReturnBuild={() => navigateTo('/build')}
+        />
+      )}
+
+      {/* Phase 3: 10-Minute Sky Blitz Overlay (/blitz) */}
+      {isBlitzMode && blitzState && (
+        <BlitzOverlay
+          state={blitzState}
+          selfId={blitzSelfIdRef.current}
+          rankedPlayers={blitzRef.current?.getRankedPlayers() ?? blitzState.players}
+          onJoinRoomCode={(code) => navigateTo(`/blitz/${code}`)}
+          onUpdateConfig={(cfg) => {
+            blitzRef.current?.setConfig(cfg)
+            if (cfg.theme && sceneRef.current) {
+              sceneRef.current.setWeather(cfg.theme.recommendedWeather)
+              audioRef.current?.setWeather(cfg.theme.recommendedWeather)
+            }
+          }}
+          onStartMatch={() => {
+            blitzRef.current?.startMatch()
+            audioRef.current?.playFanfare()
+            notify(`⚡ เริ่ม Sky Blitz! โจทย์: ${blitzState.theme.thaiTitle}`)
+          }}
+          onFinishBuildingNow={() => blitzRef.current?.finishBuildingNow()}
+          onAdvanceTour={() => blitzRef.current?.advanceTourStep()}
+          onCastVote={(targetId, stars) => {
+            const ok = blitzRef.current?.castVote(targetId, stars)
+            if (ok) {
+              audioRef.current?.playLantern()
+              notify(`โหวตให้ ${stars} ⭐ แล้ว!`)
+            }
+          }}
+          onSendEmote={(icon) => {
+            blitzRef.current?.sendEmote(icon)
+            audioRef.current?.playTriggerFire()
+          }}
+          onOpenMagicWand={() => setWandOpen((v) => !v)}
+          onSaveCastle={async () => {
+            if (!snapshot) return
+            repo.saveLocalDraft(snapshot, actionLog)
+            if (session) {
+              const thumb = sceneRef.current?.captureThumbnail() ?? null
+              const autoSlug = sanitizeSlug(`blitz-${blitzState.roomCode}-${Date.now().toString(36)}`)
+              await repo.saveWorld({
+                slug: autoSlug,
+                title: `${blitzState.theme.title} (${blitzState.roomCode})`,
+                snapshot,
+                actionLog,
+                thumbnailDataUrl: thumb,
+                isPublic: true,
+              })
+            }
+            notify('บันทึกปราสาทจาก Sky Blitz เรียบร้อย! 🏰')
+          }}
+          onPlayAgain={() => setBlitzRunNonce((n) => n + 1)}
+          onLeaveBlitz={() => navigateTo('/build')}
         />
       )}
 
@@ -1041,6 +1456,50 @@ export function App() {
         </div>
       )}
 
+      {/* Phase 3: AI-to-SQL Magic Wand Bar */}
+      <MagicWandBar
+        open={wandOpen && canEditIsland}
+        snapshot={snapshot}
+        unlockedItems={unlockedItems}
+        onClose={() => setWandOpen(false)}
+        onExecuteSpell={handleExecuteMagicSpell}
+        onOpenInRuneSql={(sql) => {
+          setExternalRuneSql({ sql, seq: Date.now() })
+          setRuneOpen(true)
+        }}
+      />
+
+      {/* Phase 3: Living Triggers Drawer */}
+      <LivingTriggersDrawer
+        open={triggersOpen && isBuilderMode}
+        triggers={snapshot?.triggers ?? []}
+        onClose={() => setTriggersOpen(false)}
+        onCreateTrigger={async (input) => {
+          await commitUiMutation(
+            'INSERT INTO world_triggers (name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (?, ?, ?, ?, 1, ?);',
+            [input.name, input.event_type, input.condition_json, input.sql_action, input.cooldown_sec],
+            `เพิ่ม Living Trigger: ${input.name}`,
+          )
+          audioRef.current?.playTriggerFire()
+          notify(`เพิ่ม Living Trigger "${input.name}" แล้ว ⚡`)
+        }}
+        onToggleTrigger={async (id, enabled) => {
+          await commitUiMutation(
+            'UPDATE world_triggers SET enabled = ? WHERE id = ?;',
+            [enabled, id],
+            enabled ? `เปิด Trigger #${id}` : `ปิด Trigger #${id}`,
+          )
+        }}
+        onDeleteTrigger={async (id) => {
+          await commitUiMutation('DELETE FROM world_triggers WHERE id = ?;', [id], `ลบ Trigger #${id}`)
+          audioRef.current?.playDelete()
+          notify('ลบ Living Trigger แล้ว')
+        }}
+        onTestFireTrigger={async (tr) => {
+          await fireLivingTriggers(tr.event_type, {}, { singleTrigger: tr, ignoreCooldown: true })
+        }}
+      />
+
       {/* Secret Architect Rune (SQL) Drawer */}
       <ArchitectRuneDrawer
         open={runeOpen && isBuilderMode}
@@ -1050,6 +1509,7 @@ export function App() {
         statusError={sqlErr}
         running={sqlRunning}
         tables={schemaTables}
+        externalSql={externalRuneSql}
         onClose={() => setRuneOpen(false)}
         onRunSql={handleRunSql}
         onToggleTicker={() => setTickerEnabled((v) => !v)}
@@ -1102,7 +1562,7 @@ export function App() {
       )}
 
       {/* Object / Guest Lantern Inspector */}
-      {(isBuilderMode || isVisitorMode) && (
+      {(canEditIsland || isVisitorMode) && (
         <InspectorPopover
           selection={selection}
           guestLantern={selectedGuestLantern}
@@ -1188,6 +1648,7 @@ export function App() {
           }}
           onDeleteEntity={async (sel) => {
             await commitUiMutation(`DELETE FROM ${sel.table} WHERE id = ?;`, [sel.id], `ลบ ${sel.table} #${sel.id}`)
+            audioRef.current?.playDelete()
             setSelection(null)
             sceneRef.current?.setSelection(null)
           }}
@@ -1204,7 +1665,7 @@ export function App() {
       )}
 
       {/* Bottom Build Dock */}
-      {isBuilderMode && (
+      {canEditIsland && (
         <BuildDock
           stats={stats}
           activeItem={activePlaceItem}
@@ -1351,8 +1812,66 @@ export function App() {
           const next = [created, ...guestLanterns]
           setGuestLanterns(next)
           sceneRef.current?.syncGuestLanterns(next, true)
+          audioRef.current?.playLantern()
           notify('โคมลอยของคุณลอยขึ้นสู่ท้องฟ้าแล้ว! 🏮')
+          void fireLivingTriggers('on_guest_lantern')
         }}
+      />
+
+      {/* Phase 3: Sky Bridges & Sky Guilds Modal */}
+      <GuildBridgeModal
+        open={socialModal.open}
+        session={session}
+        skyNodes={skyNodes}
+        myWorlds={myWorlds}
+        bridges={skyBridges}
+        guilds={skyGuilds}
+        activeGuildFilter={activeGuildFilter}
+        initialTab={socialModal.tab}
+        initialTargetWorldId={socialModal.targetWorldId}
+        onClose={() => setSocialModal((s) => ({ ...s, open: false }))}
+        onOpenAuth={() => {
+          setSocialModal((s) => ({ ...s, open: false }))
+          setAuthModalOpen(true)
+        }}
+        onRequestBridge={async (fromWorldId, toWorldId, bridgeType) => {
+          await repo.requestSkyBridge(fromWorldId, toWorldId, bridgeType)
+          await refreshSocialSkyData()
+          audioRef.current?.playLantern()
+          notify('ส่งคำขอเชื่อมสะพานลอยฟ้าแล้ว! 🌉')
+        }}
+        onRespondBridge={async (bridgeId, accept) => {
+          await repo.respondSkyBridge(bridgeId, accept)
+          await refreshSocialSkyData()
+          if (accept) audioRef.current?.playFanfare()
+          notify(accept ? 'เชื่อมต่อสะพานลอยฟ้าบน /sky แล้ว! ✨' : 'ปฏิเสธคำขอสะพานแล้ว')
+        }}
+        onRemoveBridge={async (bridgeId) => {
+          await repo.removeSkyBridge(bridgeId)
+          await refreshSocialSkyData()
+          audioRef.current?.playDelete()
+          notify('ยกเลิกสะพานลอยฟ้าแล้ว')
+        }}
+        onCreateGuild={async (input) => {
+          const g = await repo.createSkyGuild(input)
+          await refreshSocialSkyData()
+          audioRef.current?.playFanfare()
+          notify(`ก่อตั้ง Sky Guild "${g.name}" สำเร็จ! 🛡`)
+        }}
+        onJoinGuild={async (guildId, worldId) => {
+          const g = await repo.joinSkyGuild(guildId, worldId)
+          await refreshSocialSkyData()
+          audioRef.current?.playLantern()
+          notify(`เข้าร่วมกิลด์ "${g.name}" แล้ว!`)
+        }}
+        onLeaveGuild={async (guildId, worldId) => {
+          await repo.leaveSkyGuild(guildId, worldId)
+          if (activeGuildFilter === guildId) setActiveGuildFilter(null)
+          await refreshSocialSkyData()
+          notify('ออกจาก Sky Guild แล้ว')
+        }}
+        onFilterGuild={setActiveGuildFilter}
+        onFocusWorldOnSky={(wid) => sceneRef.current?.focusSkyNode(wid)}
       />
 
       <CaptureModal

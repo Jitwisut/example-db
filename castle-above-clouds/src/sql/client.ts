@@ -104,8 +104,19 @@ export class CastleDbClient {
     return this.send({ type: 'uiMutation', sql, params, summary })
   }
 
-  runSql(sql: string, companion?: string): Promise<RunSqlReply> {
-    return this.send({ type: 'runSql', sql, companion })
+  runSql(
+    sql: string,
+    companion?: string,
+    opts?: { source?: ActionLogRow['source']; summary?: string; skipLog?: boolean },
+  ): Promise<RunSqlReply> {
+    return this.send({
+      type: 'runSql',
+      sql,
+      companion,
+      source: opts?.source,
+      summary: opts?.summary,
+      skipLog: opts?.skipLog,
+    })
   }
 
   query(sql: string, params: SqlParam[] = []): Promise<QueryResult> {

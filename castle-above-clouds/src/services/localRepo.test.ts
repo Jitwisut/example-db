@@ -133,4 +133,59 @@ describe('LocalRepository (Auth, Publish, Visit, Guest Lanterns)', () => {
     expect(fin.challenge.status).toBe('completed')
     expect(fin.top3).toHaveLength(3)
   })
+
+  it('runs Phase 3 Sky Bridges, Sky Guilds (max 5 cap), and Sky Blitz Stardust rewards', async () => {
+    const repo = new LocalRepository()
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    // Pre-seeded Sky Bridges & Guilds exist immediately on /sky
+    const seededBridges = await repo.listSkyBridges()
+    const seededGuilds = await repo.listSkyGuilds()
+    expect(seededBridges.length).toBeGreaterThanOrEqual(3)
+    expect(seededGuilds.length).toBeGreaterThanOrEqual(2)
+
+    const session = await repo.signInWithGoogle()
+    const myWorld = await repo.saveWorld({
+      slug: 'guild-citadel',
+      title: 'Guild Citadel',
+      snapshot: snap,
+      actionLog: [],
+      isPublic: true,
+    })
+
+    // Request, accept, and remove a Sky Bridge
+    const skyWorlds = await repo.listSharedSkyWorlds(20)
+    const targetWorld = skyWorlds.find((w) => w.id !== myWorld.id)!
+    const bridge = await repo.requestSkyBridge(myWorld.id, targetWorld.id, 'sky_ferry')
+    expect(bridge.status).toBe('pending')
+
+    const accepted = await repo.respondSkyBridge(bridge.id, true)
+    expect(accepted.status).toBe('accepted')
+
+    await repo.removeSkyBridge(bridge.id)
+    expect((await repo.listSkyBridges()).some((b) => b.id === bridge.id)).toBe(false)
+
+    // Join existing guild, leave, and create own guild
+    const guild = seededGuilds[0]
+    const joined = await repo.joinSkyGuild(guild.id, myWorld.id)
+    expect(joined.member_world_ids).toContain(myWorld.id)
+
+    await repo.leaveSkyGuild(guild.id, myWorld.id)
+    const createdGuild = await repo.createSkyGuild({
+      name: 'Cloud Alchemists',
+      emblem: '⚡',
+      crestColor: '#c08cff',
+      worldId: myWorld.id,
+    })
+    expect(createdGuild.members).toHaveLength(1)
+    expect(createdGuild.members[0].role).toBe('leader')
+
+    // Sky Blitz 1st place reward adds +80 Stardust
+    const reward = await repo.awardBlitzReward(1, 4)
+    expect(reward.stardustAwarded).toBe(80)
+    expect(reward.newBalance).toBe(session.profile.stardust + 80)
+  })
 })

@@ -1,7 +1,7 @@
 import initSqlJs from 'sql.js'
 import { describe, expect, it } from 'vitest'
 import { createDbFromTemplate, readSnapshot } from './engine'
-import { WORLD_QUOTAS, validateChallengeEntry, validateSnapshot } from './validator'
+import { WORLD_QUOTAS, validateChallengeEntry, validateSafeWorldSql, validateSnapshot } from './validator'
 
 describe('World snapshot quota & integrity validator', () => {
   it('accepts valid starter template snapshots', async () => {
@@ -87,5 +87,14 @@ describe('World snapshot quota & integrity validator', () => {
     expect(failBudget.ok).toBe(false)
     expect(failBudget.usage.buildings.over).toBe(true)
     expect(failBudget.usage.decorations.over).toBe(true)
+  })
+
+  it('validates safe world DML and rejects DDL/system/unknown-table SQL', () => {
+    expect(validateSafeWorldSql("UPDATE lanterns SET color = 'cyan';").ok).toBe(true)
+    expect(validateSafeWorldSql("INSERT INTO buildings (island_id, name, type) VALUES (1, 'T', 'tower');").ok).toBe(true)
+    expect(validateSafeWorldSql('DROP TABLE islands;').ok).toBe(false)
+    expect(validateSafeWorldSql('PRAGMA user_version = 1;').ok).toBe(false)
+    expect(validateSafeWorldSql('ATTACH DATABASE "x.db" AS x;').ok).toBe(false)
+    expect(validateSafeWorldSql('DELETE FROM users;').ok).toBe(false)
   })
 })

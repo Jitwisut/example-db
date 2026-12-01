@@ -6,6 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { QueryPlan } from '../sql/queryPlanner'
 import {
+  type BlitzPlayer,
   type BuildingRow,
   type DecorationRow,
   type EntitySelection,
@@ -15,10 +16,13 @@ import {
   type MappedTable,
   type QueryResult,
   type RouteRow,
+  type SkyBridge,
+  type SkyGuild,
   type SkyNode,
   type WeatherPreset,
   type WorldSnapshot,
 } from '../sql/types'
+import { BlitzSceneManager } from './blitzScene'
 import { type AnimatedFlag, buildBuildingMesh } from './builders/buildings'
 import { buildChampionCrownMesh, buildDecorationMesh } from './builders/decorations'
 import {
@@ -137,9 +141,10 @@ export class CastleSceneController {
   private guestLanterns: GuestLanternSystem
   private sharedSky: SharedSkyManager
   private duelScene: DuelSceneManager
+  private blitzScene: BlitzSceneManager
   private singleRoot = new THREE.Group()
   private championCrown: THREE.Group | null = null
-  private sceneMode: 'single' | 'shared_sky' | 'duel' = 'single'
+  private sceneMode: 'single' | 'shared_sky' | 'duel' | 'blitz' = 'single'
 
   private islands = new Map<number, IslandEntity>()
   private buildings = new Map<number, BuildingEntity>()
@@ -263,6 +268,7 @@ export class CastleSceneController {
     this.guestLanterns = new GuestLanternSystem(this.singleRoot as unknown as THREE.Scene, this.TEX)
     this.sharedSky = new SharedSkyManager(this.scene, this.mats, this.TEX)
     this.duelScene = new DuelSceneManager(this.scene, this.mats, this.TEX)
+    this.blitzScene = new BlitzSceneManager(this.scene, this.mats, this.TEX)
 
     // Light pool for active data lanterns
     for (let i = 0; i < 8; i++) {
@@ -364,7 +370,8 @@ export class CastleSceneController {
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
-    if (this.placingItem && this.sceneMode === 'single') {
+    const editableMode = this.sceneMode === 'single' || this.sceneMode === 'blitz'
+    if (this.placingItem && editableMode) {
       this.updateGhostAtRay()
       this.canvas.style.cursor = this.ghostValid ? 'crosshair' : 'not-allowed'
       return
@@ -379,7 +386,7 @@ export class CastleSceneController {
       }
     }
 
-    if (this.sceneMode !== 'single') {
+    if (!editableMode) {
       this.hoverBuildingId = null
       this.canvas.style.cursor = ''
       return
@@ -407,7 +414,8 @@ export class CastleSceneController {
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
-    if (this.placingItem && this.sceneMode === 'single') {
+    const editableMode = this.sceneMode === 'single' || this.sceneMode === 'blitz'
+    if (this.placingItem && editableMode) {
       this.updateGhostAtRay()
       if (this.ghostValid && this.ghostTarget) {
         this.callbacks.onCommitPlacement?.({
@@ -447,7 +455,7 @@ export class CastleSceneController {
       }
     }
 
-    if (this.sceneMode !== 'single') return
+    if (!editableMode) return
 
     const guestHit = this.raycaster.intersectObjects(this.guestLanterns.pickables, false)[0]
     if (guestHit) {
@@ -1311,13 +1319,62 @@ export class CastleSceneController {
   enterSingleMode(crownHorizonTop3: SkyNode[] = []) {
     this.sceneMode = 'single'
     this.duelScene.clear()
+    this.blitzScene.clear()
     this.clearLabels('sky:')
     this.clearLabels('duel:')
+    this.clearLabels('blitz:')
     this.singleRoot.visible = true
     this.controls.maxDistance = 95
     if (crownHorizonTop3.length) this.sharedSky.loadCrownHorizon(crownHorizonTop3)
     else this.sharedSky.clear()
     this.refreshLampTags()
+  }
+
+  enterBlitzMode(players: readonly BlitzPlayer[], selfId: string, weather: WeatherPreset) {
+    this.sceneMode = 'blitz'
+    this.duelScene.clear()
+    this.sharedSky.clear()
+    this.clearLabels('sky:')
+    this.clearLabels('duel:')
+    this.clearLabels('blitz:')
+    this.singleRoot.visible = true
+    this.controls.maxDistance = 125
+    this.weather.setPreset(weather)
+    this.syncBlitzPlayers(players, selfId)
+    this.flyTo(new THREE.Vector3(0, 12.5, 24.5), new THREE.Vector3(0, 2.6, 0), 1.2)
+  }
+
+  syncBlitzPlayers(players: readonly BlitzPlayer[], selfId: string) {
+    if (this.sceneMode !== 'blitz') return
+    this.blitzScene.syncPlayers(players, selfId)
+    this.clearLabels('blitz:')
+    for (const p of players) {
+      if (p.id === selfId) continue
+      const emote = p.lastEmote && Date.now() - p.lastEmote.ts < 4000 ? ` ${p.lastEmote.icon}` : ''
+      const pid = p.id
+      this.setLabel(
+        `blitz:${pid}`,
+        `${this.esc(p.name)}${emote}<small>${p.buildingCount} อาคาร · ${p.decorationCount} ตกแต่ง</small>`,
+        (v) => {
+          const pos = this.blitzScene.getPlayerPosition(pid, selfId)
+          return v.set(pos.x, pos.y + 8.5, pos.z)
+        },
+        '',
+      )
+    }
+  }
+
+  focusBlitzPlayer(playerId: string, selfId: string) {
+    if (this.sceneMode !== 'blitz') return
+    const target = this.blitzScene.getPlayerPosition(playerId, selfId)
+    const look = target.clone().add(new THREE.Vector3(0, 2.8, 0))
+    const offset = playerId === selfId ? new THREE.Vector3(12, 10, 20) : target.clone().normalize().multiplyScalar(-18).add(new THREE.Vector3(6, 10.5, 12))
+    this.flyTo(target.clone().add(offset), look, 1.3)
+  }
+
+  syncSharedSkySocial(bridges: SkyBridge[], guilds: SkyGuild[], highlightGuildId?: string | null) {
+    if (this.sceneMode !== 'shared_sky') return
+    this.sharedSky.syncSocialLinks(bridges, guilds, highlightGuildId)
   }
 
   setCrownHorizon(top3: SkyNode[]) {
@@ -1345,6 +1402,7 @@ export class CastleSceneController {
     this.clearSqlViz()
     this.clearLabels()
     this.duelScene.clear()
+    this.blitzScene.clear()
     this.singleRoot.visible = false
     this.weather.setPreset('moonlit')
     this.controls.maxDistance = 180
@@ -1399,6 +1457,7 @@ export class CastleSceneController {
     this.clearSqlViz()
     this.clearLabels()
     this.sharedSky.clear()
+    this.blitzScene.clear()
     this.singleRoot.visible = false
     this.controls.maxDistance = 120
     this.weather.setPreset(weather)
@@ -2061,9 +2120,10 @@ export class CastleSceneController {
     this.mats.updateDynamicMaterials(this.elapsed)
     const wind = this.weather.windSpeed
 
-    // Shared Sky LOD & Duel Scene updates
+    // Shared Sky LOD, Duel Scene & Sky Blitz Arena updates
     this.sharedSky.update(dt, this.elapsed, this.camera)
     this.duelScene.update(dt, this.elapsed, wind)
+    this.blitzScene.update(dt, this.elapsed)
     if (this.championCrown) {
       this.championCrown.rotation.y += dt * 0.7
       this.championCrown.position.y = 15.8 + Math.sin(this.elapsed * 1.4) * 0.3

@@ -9,6 +9,7 @@ export type AppRoute =
   | { kind: 'duel' }
   | { kind: 'shop' }
   | { kind: 'admin' }
+  | { kind: 'blitz'; roomCode?: string }
 
 export function parseRoute(pathname: string): AppRoute {
   const clean = pathname.replace(/\/+$/, '') || '/'
@@ -19,6 +20,9 @@ export function parseRoute(pathname: string): AppRoute {
   if (clean === '/duel') return { kind: 'duel' }
   if (clean === '/shop') return { kind: 'shop' }
   if (clean === '/admin') return { kind: 'admin' }
+  if (clean === '/blitz') return { kind: 'blitz' }
+  const blitzMatch = clean.match(/^\/blitz\/([^/]+)$/)
+  if (blitzMatch) return { kind: 'blitz', roomCode: decodeURIComponent(blitzMatch[1]) }
   if (clean === '/build') return { kind: 'build' }
   const buildMatch = clean.match(/^\/build\/([^/]+)$/)
   if (buildMatch) return { kind: 'build', slug: decodeURIComponent(buildMatch[1]) }

@@ -1,0 +1,74 @@
+import initSqlJs from 'sql.js'
+import { describe, expect, it } from 'vitest'
+import { createDbFromTemplate, readSnapshot, runStatements } from '../sql/engine'
+import { castMagicWand, compileLocalSpell } from './magicWand'
+
+describe('AI-to-SQL Magic Wand (Tier 1 Local Thai/EN Engine & Safety)', () => {
+  it('compiles compound Thai prompts into executable SQLite statements', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    const beforeBuildings = snap.buildings.length
+
+    const spell = compileLocalSpell('สร้างหอคอยสีม่วงล้อมรอบปราสาท 4 ต้น และเปิดโหมดออโรร่า', snap)
+    expect(spell.ok).toBe(true)
+    expect(spell.tier).toBe('local')
+    expect(spell.statementsCount).toBe(5) // 4 towers + 1 weather meta
+
+    const run = runStatements(db, spell.sql)
+    expect(run.ok).toBe(true)
+
+    const after = readSnapshot(db)
+    expect(after.buildings.length).toBe(beforeBuildings + 4)
+    expect(after.buildings.slice(-4).every((b) => b.type === 'tower' && b.roof_color === 'purple')).toBe(true)
+    expect(after.meta.weather).toBe('aurora')
+    db.close()
+  })
+
+  it('compiles English prompts for decorations, roof recolor, and row layouts', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+
+    const spell = compileLocalSpell('build 3 blue houses in a row and add 2 sakura trees', snap)
+    expect(spell.ok).toBe(true)
+    expect(spell.statementsCount).toBe(5)
+
+    const run = runStatements(db, spell.sql)
+    expect(run.ok).toBe(true)
+
+    const after = readSnapshot(db)
+    const newHouses = after.buildings.filter((b) => b.type === 'house' && b.roof_color === 'blue')
+    expect(newHouses.length).toBeGreaterThanOrEqual(3)
+    const sakuras = after.decorations.filter((d) => d.kind === 'sakura_tree')
+    expect(sakuras.length).toBeGreaterThanOrEqual(2)
+    db.close()
+  })
+
+  it('blocks locked legendary items until unlocked in Stardust Shop', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const blocked = compileLocalSpell('เพิ่มมังกรฟ้า 1 ตัว', snap, [])
+    expect(blocked.ok).toBe(false)
+    expect(blocked.error).toContain('ปลดล็อก')
+
+    const allowed = compileLocalSpell('เพิ่มมังกรฟ้า 1 ตัว', snap, ['decor:sky_dragon'])
+    expect(allowed.ok).toBe(true)
+    expect(allowed.sql).toContain("'sky_dragon'")
+  })
+
+  it('falls back cleanly to Local Engine via castMagicWand when no remote endpoint is configured', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const res = await castMagicWand('เปลี่ยนหลังคาทั้งหมดเป็นสีทอง', snap, [])
+    expect(res.ok).toBe(true)
+    expect(res.tier).toBe('local')
+    expect(res.sql).toContain("UPDATE buildings SET roof_color = 'gold'")
+  })
+})

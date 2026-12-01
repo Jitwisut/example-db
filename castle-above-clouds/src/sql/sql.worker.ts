@@ -31,7 +31,15 @@ type WorkerRequest =
   | { id: number; type: 'openTemplate'; templateId: TemplateId }
   | { id: number; type: 'openSnapshot'; snapshot: WorldSnapshot; actionLog: ActionLogRow[] }
   | { id: number; type: 'uiMutation'; sql: string; params: SqlParam[]; summary: string }
-  | { id: number; type: 'runSql'; sql: string; companion?: string }
+  | {
+      id: number
+      type: 'runSql'
+      sql: string
+      companion?: string
+      source?: ActionLogRow['source']
+      summary?: string
+      skipLog?: boolean
+    }
   | { id: number; type: 'query'; sql: string; params?: SqlParam[] }
   | { id: number; type: 'undo' }
   | { id: number; type: 'redo' }
@@ -90,8 +98,13 @@ async function handle(req: WorkerRequest) {
       const run = runStatements(cur, req.sql)
       const comp = req.companion ? queryOnce(cur, req.companion) : null
       const wrote = run.results.some((r) => r.write || (r.changes ?? 0) > 0)
-      if (run.ok && wrote && !run.inTransaction) {
-        appendActionLog(cur, 'sql', 'SQL Rune Command', req.sql.trim())
+      if (run.ok && wrote && !run.inTransaction && !req.skipLog) {
+        appendActionLog(
+          cur,
+          req.source ?? 'sql',
+          req.summary ?? 'SQL Rune Command',
+          req.sql.trim(),
+        )
         redoStack = []
       }
       const actionLog = readActionLog(cur)

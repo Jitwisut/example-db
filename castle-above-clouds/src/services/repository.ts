@@ -9,6 +9,9 @@ import type {
   GuestLantern,
   Profile,
   PublishedWorld,
+  SkyBridge,
+  SkyBridgeType,
+  SkyGuild,
   WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
@@ -43,6 +46,13 @@ export interface CreateChallengeInput {
   recommended_weather: WeatherPreset
   budget: ChallengeBudget
   durationDays: number
+}
+
+export interface CreateSkyGuildInput {
+  name: string
+  emblem: string
+  crestColor: string
+  worldId: string
 }
 
 export interface DraftBundle {
@@ -122,4 +132,16 @@ export interface CloudRepository {
   finalizeChallenge(challengeId: string): Promise<{ challenge: Challenge; top3: ChallengeEntry[] }>
   toggleWorldVisibility(worldId: string, isPublic: boolean): Promise<PublishedWorld>
   toggleDevAdmin?(): Promise<AuthSession | null>
+
+  // Phase 3: Sky Bridges, Sky Guilds & Sky Blitz Rewards
+  listSkyBridges(): Promise<SkyBridge[]>
+  requestSkyBridge(fromWorldId: string, toWorldId: string, bridgeType: SkyBridgeType): Promise<SkyBridge>
+  respondSkyBridge(bridgeId: string, accept: boolean): Promise<SkyBridge>
+  removeSkyBridge(bridgeId: string): Promise<void>
+  listSkyGuilds(): Promise<SkyGuild[]>
+  createSkyGuild(input: CreateSkyGuildInput): Promise<SkyGuild>
+  joinSkyGuild(guildId: string, worldId: string): Promise<SkyGuild>
+  leaveSkyGuild(guildId: string, worldId: string): Promise<void>
+  awardBlitzReward(placement: number, participants: number): Promise<{ stardustAwarded: number; newBalance: number }>
+  getRealtimeClient?(): unknown
 }

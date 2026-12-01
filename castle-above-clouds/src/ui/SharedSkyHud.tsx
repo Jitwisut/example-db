@@ -1,17 +1,22 @@
-import { Compass, Crown, Eye, Flame, Mountain, Sparkles, Swords, X } from 'lucide-react'
+import { Compass, Crown, Eye, Flame, Link2, Mountain, Shield, Sparkles, Swords, X } from 'lucide-react'
 import { useState } from 'react'
 import { WEATHER_PRESETS } from '../engine/weather'
-import type { SkyNode } from '../sql/types'
+import type { SkyBridge, SkyGuild, SkyNode } from '../sql/types'
 
 interface SharedSkyHudProps {
   nodes: SkyNode[]
   selectedNode: SkyNode | null
   myUsername?: string | null
+  bridges: SkyBridge[]
+  guilds: SkyGuild[]
+  activeGuildFilter: string | null
   onSelectNode: (node: SkyNode | null) => void
   onFocusNode: (worldId: string) => void
   onFocusCrownRing: () => void
   onFocusAllSky: () => void
   onVisitWorld: (slug: string) => void
+  onOpenSocialModal: (tab: 'bridges' | 'guilds', targetWorldId?: string | null) => void
+  onClearGuildFilter: () => void
   onEnterDuel: () => void
   onReturnBuild: () => void
 }
@@ -20,16 +25,26 @@ export function SharedSkyHud({
   nodes,
   selectedNode,
   myUsername,
+  bridges,
+  guilds,
+  activeGuildFilter,
   onSelectNode,
   onFocusNode,
   onFocusCrownRing,
   onFocusAllSky,
   onVisitWorld,
+  onOpenSocialModal,
+  onClearGuildFilter,
   onEnterDuel,
   onReturnBuild,
 }: SharedSkyHudProps) {
   const [listOpen, setListOpen] = useState(true)
   const myNode = myUsername ? nodes.find((n) => n.world.owner_username === myUsername) : null
+  const activeGuild = activeGuildFilter ? guilds.find((g) => g.id === activeGuildFilter) : null
+  const acceptedBridgeCount = bridges.filter((b) => b.status === 'accepted').length
+  const selectedGuild = selectedNode
+    ? guilds.find((g) => g.member_world_ids.includes(selectedNode.world.id))
+    : null
 
   return (
     <>
@@ -120,6 +135,12 @@ export function SharedSkyHud({
             {selectedNode.world.visit_count} visits
           </div>
 
+          {selectedGuild && (
+            <div style={{ fontSize: 12, color: selectedGuild.crest_color }}>
+              {selectedGuild.emblem} สังกัดกิลด์ <strong>{selectedGuild.name}</strong> ({selectedGuild.members.length}/5)
+            </div>
+          )}
+
           <button
             className="pill-btn primary"
             style={{ justifyContent: 'center' }}
@@ -127,17 +148,35 @@ export function SharedSkyHud({
           >
             <Compass size={14} /> บินเข้าเยี่ยมชมเกาะนี้ & ปล่อยโคม →
           </button>
+          <button
+            className="mini-btn"
+            style={{ justifyContent: 'center' }}
+            onClick={() => onOpenSocialModal('bridges', selectedNode.world.id)}
+          >
+            <Link2 size={13} /> ขอเชื่อมสะพานลอยฟ้ากับเกาะนี้
+          </button>
         </aside>
       )}
 
       {/* Bottom Shared Sky Navigation Bar */}
       <div className="visitor-bar glass-strong">
         <button className="mini-btn" onClick={onFocusCrownRing}>
-          <Crown size={14} color="#ffd85c" /> ซูม Crown Ring (Top 10)
+          <Crown size={14} color="#ffd85c" /> Crown Ring
         </button>
         <button className="mini-btn" onClick={onFocusAllSky}>
-          <Eye size={14} /> มุมกว้างทั้งทะเลเมฆ
+          <Eye size={14} /> มุมกว้าง
         </button>
+        <button className="mini-btn" onClick={() => onOpenSocialModal('bridges', null)}>
+          <Link2 size={14} color="#7be8ff" /> สะพาน ({acceptedBridgeCount})
+        </button>
+        <button className="mini-btn" onClick={() => onOpenSocialModal('guilds', null)}>
+          <Shield size={14} color="#66f5c2" /> กิลด์ ({guilds.length})
+        </button>
+        {activeGuild && (
+          <button className="mini-btn active" onClick={onClearGuildFilter}>
+            {activeGuild.emblem} {activeGuild.name} ×
+          </button>
+        )}
         {myNode && (
           <button
             className="mini-btn"
@@ -146,14 +185,14 @@ export function SharedSkyHud({
               onFocusNode(myNode.world.id)
             }}
           >
-            <Mountain size={14} /> หาเกาะของฉัน (#{myNode.rank})
+            <Mountain size={14} /> เกาะของฉัน (#{myNode.rank})
           </button>
         )}
         <button className="pill-btn primary" onClick={onEnterDuel}>
-          <Swords size={14} /> เข้าสนามโหวต 1v1 (+15 ✨)
+          <Swords size={14} /> โหวต 1v1 (+15 ✨)
         </button>
         <button className="pill-btn" onClick={onReturnBuild}>
-          <Sparkles size={14} /> กลับไปสร้างเกาะ
+          <Sparkles size={14} /> สร้างเกาะ
         </button>
       </div>
     </>

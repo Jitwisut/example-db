@@ -10,6 +10,10 @@ import type {
   GuestLantern,
   Profile,
   PublishedWorld,
+  SkyBridge,
+  SkyBridgeType,
+  SkyGuild,
+  SkyGuildMember,
   WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
@@ -18,6 +22,7 @@ import {
   type AuthSession,
   type CloudRepository,
   type CreateChallengeInput,
+  type CreateSkyGuildInput,
   type DraftBundle,
   type ReleaseLanternInput,
   type SaveWorldInput,
@@ -40,6 +45,8 @@ const KEYS = {
   challenges: 'cac_local_challenges_v2',
   entries: 'cac_local_entries_v2',
   votes: 'cac_local_votes_v2',
+  bridges: 'cac_local_bridges_v3',
+  guilds: 'cac_local_guilds_v3',
   draft: 'cac_local_draft_v1',
 }
 
@@ -586,13 +593,108 @@ export class LocalRepository implements CloudRepository {
   }
 
   private ensureSeeded() {
-    const existing = this.readJson<PublishedWorld[] | null>(KEYS.worlds, null)
-    if (!existing || existing.length < 4) {
+    let worlds = this.readJson<PublishedWorld[] | null>(KEYS.worlds, null)
+    if (!worlds || worlds.length < 4) {
       const seed = createInitialSeedData()
+      worlds = seed.worlds
       this.writeJson(KEYS.worlds, seed.worlds)
       this.writeJson(KEYS.challenges, seed.challenges)
       this.writeJson(KEYS.entries, seed.entries)
       this.writeJson(KEYS.lanterns, seed.lanterns)
+    }
+
+    const existingBridges = this.readJson<SkyBridge[] | null>(KEYS.bridges, null)
+    if (!existingBridges && worlds.length >= 6) {
+      const nowIso = new Date().toISOString()
+      const seedBridges: SkyBridge[] = [
+        {
+          id: 'seed_bridge_1',
+          from_world_id: worlds[0].id,
+          to_world_id: worlds[1].id,
+          from_slug: worlds[0].slug,
+          to_slug: worlds[1].slug,
+          from_title: worlds[0].title,
+          to_title: worlds[1].title,
+          requester_id: worlds[0].owner_id,
+          bridge_type: 'sky_ferry',
+          status: 'accepted',
+          created_at: nowIso,
+        },
+        {
+          id: 'seed_bridge_2',
+          from_world_id: worlds[1].id,
+          to_world_id: worlds[2].id,
+          from_slug: worlds[1].slug,
+          to_slug: worlds[2].slug,
+          from_title: worlds[1].title,
+          to_title: worlds[2].title,
+          requester_id: worlds[1].owner_id,
+          bridge_type: 'lantern_chain',
+          status: 'accepted',
+          created_at: nowIso,
+        },
+        {
+          id: 'seed_bridge_3',
+          from_world_id: worlds[3].id,
+          to_world_id: worlds[4].id,
+          from_slug: worlds[3].slug,
+          to_slug: worlds[4].slug,
+          from_title: worlds[3].title,
+          to_title: worlds[4].title,
+          requester_id: worlds[3].owner_id,
+          bridge_type: 'timber',
+          status: 'accepted',
+          created_at: nowIso,
+        },
+      ]
+      this.writeJson(KEYS.bridges, seedBridges)
+    }
+
+    const existingGuilds = this.readJson<SkyGuild[] | null>(KEYS.guilds, null)
+    if (!existingGuilds && worlds.length >= 7) {
+      const nowIso = new Date().toISOString()
+      const toMember = (w: PublishedWorld, role: 'leader' | 'member'): SkyGuildMember => ({
+        world_id: w.id,
+        world_slug: w.slug,
+        world_title: w.title,
+        owner_id: w.owner_id,
+        owner_username: w.owner_username,
+        role,
+        joined_at: nowIso,
+      })
+      const seedGuilds: SkyGuild[] = [
+        {
+          id: 'seed_guild_aurora',
+          slug: 'order-of-the-aurora',
+          name: 'Order of the Aurora',
+          emblem: '✦',
+          crest_color: '#66f5c2',
+          owner_id: worlds[0].owner_id,
+          member_world_ids: [worlds[0].id, worlds[1].id, worlds[2].id],
+          members: [
+            toMember(worlds[0], 'leader'),
+            toMember(worlds[1], 'member'),
+            toMember(worlds[2], 'member'),
+          ],
+          created_at: nowIso,
+        },
+        {
+          id: 'seed_guild_vanguard',
+          slug: 'skywright-vanguard',
+          name: 'Skywright Vanguard',
+          emblem: '⚔',
+          crest_color: '#f2c27b',
+          owner_id: worlds[3].owner_id,
+          member_world_ids: [worlds[3].id, worlds[4].id, worlds[5].id],
+          members: [
+            toMember(worlds[3], 'leader'),
+            toMember(worlds[4], 'member'),
+            toMember(worlds[5], 'member'),
+          ],
+          created_at: nowIso,
+        },
+      ]
+      this.writeJson(KEYS.guilds, seedGuilds)
     }
   }
 
@@ -1203,5 +1305,192 @@ export class LocalRepository implements CloudRepository {
     w.is_public = isPublic
     this.writeJson(KEYS.worlds, worlds)
     return w
+  }
+
+  /* ==================== PHASE 3: SKY BRIDGES, GUILDS & BLITZ REWARDS ==================== */
+
+  async listSkyBridges(): Promise<SkyBridge[]> {
+    return this.readJson<SkyBridge[]>(KEYS.bridges, [])
+  }
+
+  async requestSkyBridge(
+    fromWorldId: string,
+    toWorldId: string,
+    bridgeType: SkyBridgeType,
+  ): Promise<SkyBridge> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนขอเชื่อมสะพานลอยฟ้า')
+    if (fromWorldId === toWorldId) throw new Error('ไม่สามารถเชื่อมสะพานกับเกาะเดียวกันได้')
+
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const fromW = worlds.find((w) => w.id === fromWorldId)
+    const toW = worlds.find((w) => w.id === toWorldId)
+    if (!fromW || !toW) throw new Error('ไม่พบเกาะต้นทางหรือปลายทาง')
+    if (fromW.owner_id !== session.userId) throw new Error('กรุณาเลือกเกาะของคุณเป็นต้นทาง')
+
+    const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, [])
+    const dup = bridges.find(
+      (b) =>
+        b.status !== 'rejected' &&
+        ((b.from_world_id === fromWorldId && b.to_world_id === toWorldId) ||
+          (b.from_world_id === toWorldId && b.to_world_id === fromWorldId)),
+    )
+    if (dup) throw new Error('มีสะพานหรือคำขอเชื่อมระหว่างสองเกาะนี้อยู่แล้ว')
+
+    // In Local Mode, requests to NPC/seeded castles auto-stay pending so users can inspect or test-accept them
+    const bridge: SkyBridge = {
+      id: `bridge_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      from_world_id: fromW.id,
+      to_world_id: toW.id,
+      from_slug: fromW.slug,
+      to_slug: toW.slug,
+      from_title: fromW.title,
+      to_title: toW.title,
+      requester_id: session.userId,
+      bridge_type: bridgeType,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    }
+    bridges.unshift(bridge)
+    this.writeJson(KEYS.bridges, bridges)
+    return bridge
+  }
+
+  async respondSkyBridge(bridgeId: string, accept: boolean): Promise<SkyBridge> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, [])
+    const b = bridges.find((x) => x.id === bridgeId)
+    if (!b) throw new Error('ไม่พบคำขอสะพานนี้')
+    b.status = accept ? 'accepted' : 'rejected'
+    this.writeJson(KEYS.bridges, bridges)
+    return b
+  }
+
+  async removeSkyBridge(bridgeId: string): Promise<void> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, []).filter((b) => b.id !== bridgeId)
+    this.writeJson(KEYS.bridges, bridges)
+  }
+
+  async listSkyGuilds(): Promise<SkyGuild[]> {
+    return this.readJson<SkyGuild[]>(KEYS.guilds, [])
+  }
+
+  async createSkyGuild(input: CreateSkyGuildInput): Promise<SkyGuild> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนสร้าง Sky Guild')
+    const name = input.name.trim()
+    if (name.length < 2 || name.length > 40) {
+      throw new Error('ชื่อกิลด์ต้องมีความยาว 2–40 ตัวอักษร')
+    }
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const world = worlds.find((w) => w.id === input.worldId && w.owner_id === session.userId)
+    if (!world) throw new Error('กรุณาบันทึกเกาะของคุณขึ้น Shared Sky ก่อนสร้างกิลด์')
+
+    const guilds = this.readJson<SkyGuild[]>(KEYS.guilds, [])
+    const alreadyIn = guilds.find((g) => g.member_world_ids.includes(world.id))
+    if (alreadyIn) throw new Error(`เกาะนี้อยู่ในกิลด์ "${alreadyIn.name}" แล้ว กรุณาออกก่อนสร้างกิลด์ใหม่`)
+
+    const nowIso = new Date().toISOString()
+    const slug = sanitizeSlug(name) || `guild-${Date.now().toString(36)}`
+    const guild: SkyGuild = {
+      id: `guild_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      slug,
+      name,
+      emblem: input.emblem || '✦',
+      crest_color: input.crestColor || '#7be8ff',
+      owner_id: session.userId,
+      member_world_ids: [world.id],
+      members: [
+        {
+          world_id: world.id,
+          world_slug: world.slug,
+          world_title: world.title,
+          owner_id: session.userId,
+          owner_username: session.profile.username,
+          role: 'leader',
+          joined_at: nowIso,
+        },
+      ],
+      created_at: nowIso,
+    }
+    guilds.unshift(guild)
+    this.writeJson(KEYS.guilds, guilds)
+    return guild
+  }
+
+  async joinSkyGuild(guildId: string, worldId: string): Promise<SkyGuild> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนเข้าร่วมกิลด์')
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const world = worlds.find((w) => w.id === worldId && w.owner_id === session.userId)
+    if (!world) throw new Error('กรุณาบันทึกเกาะของคุณก่อนเข้าร่วมกิลด์')
+
+    const guilds = this.readJson<SkyGuild[]>(KEYS.guilds, [])
+    const existingMembership = guilds.find((g) => g.member_world_ids.includes(world.id))
+    if (existingMembership) {
+      throw new Error(`เกาะนี้อยู่ในกิลด์ "${existingMembership.name}" อยู่แล้ว`)
+    }
+    const target = guilds.find((g) => g.id === guildId)
+    if (!target) throw new Error('ไม่พบกิลด์นี้')
+    if (target.member_world_ids.length >= 5) {
+      throw new Error('กิลด์นี้เต็มแล้ว (สูงสุด 5 เกาะต่อกิลด์)')
+    }
+
+    target.member_world_ids.push(world.id)
+    target.members.push({
+      world_id: world.id,
+      world_slug: world.slug,
+      world_title: world.title,
+      owner_id: session.userId,
+      owner_username: session.profile.username,
+      role: 'member',
+      joined_at: new Date().toISOString(),
+    })
+    this.writeJson(KEYS.guilds, guilds)
+    return target
+  }
+
+  async leaveSkyGuild(guildId: string, worldId: string): Promise<void> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const guilds = this.readJson<SkyGuild[]>(KEYS.guilds, [])
+    const idx = guilds.findIndex((g) => g.id === guildId)
+    if (idx < 0) return
+    const g = guilds[idx]
+    g.member_world_ids = g.member_world_ids.filter((id) => id !== worldId)
+    g.members = g.members.filter((m) => m.world_id !== worldId)
+    if (g.member_world_ids.length === 0) {
+      guilds.splice(idx, 1)
+    }
+    this.writeJson(KEYS.guilds, guilds)
+  }
+
+  async awardBlitzReward(
+    placement: number,
+    participants: number,
+  ): Promise<{ stardustAwarded: number; newBalance: number }> {
+    const reward =
+      participants < 2
+        ? 15
+        : placement <= 1
+          ? 80
+          : placement === 2
+            ? 50
+            : placement === 3
+              ? 35
+              : 20
+
+    const session = await this.getSession()
+    if (!session) return { stardustAwarded: reward, newBalance: reward }
+
+    const updated = this.normalizeProfile({
+      ...session.profile,
+      stardust: session.profile.stardust + reward,
+    })
+    this.persistProfile(updated)
+    return { stardustAwarded: reward, newBalance: updated.stardust }
   }
 }

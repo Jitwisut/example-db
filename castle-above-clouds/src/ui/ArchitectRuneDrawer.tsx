@@ -56,6 +56,7 @@ interface ArchitectRuneDrawerProps {
   statusError: boolean
   running: boolean
   tables: TableSchemaInfo[]
+  externalSql?: { sql: string; seq: number } | null
   onClose: () => void
   onRunSql: (sql: string) => void
   onToggleTicker: () => void
@@ -73,6 +74,7 @@ export function ArchitectRuneDrawer({
   statusError,
   running,
   tables,
+  externalSql,
   onClose,
   onRunSql,
   onToggleTicker,
@@ -83,6 +85,10 @@ export function ArchitectRuneDrawer({
 }: ArchitectRuneDrawerProps) {
   const [sql, setSql] = useState(RUNE_SPELLS[0].sql)
   const [showGuide, setShowGuide] = useState(false)
+
+  useEffect(() => {
+    if (externalSql?.sql) setSql(externalSql.sql)
+  }, [externalSql])
 
   useEffect(() => {
     if (open && showGuide) onRefreshSchema()

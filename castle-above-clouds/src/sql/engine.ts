@@ -20,6 +20,7 @@ import type {
   WeatherPreset,
   WorldMeta,
   WorldSnapshot,
+  WorldTriggerRow,
 } from './types'
 import { VALID_WEATHERS } from './validator'
 
@@ -160,6 +161,7 @@ export function readSnapshot(db: Database): WorldSnapshot {
     residents: rowsToObjects<ResidentRow>(queryOnce(db, 'SELECT * FROM residents ORDER BY id')),
     lanterns: rowsToObjects<LanternRow>(queryOnce(db, 'SELECT * FROM lanterns ORDER BY id')),
     routes: rowsToObjects<RouteRow>(queryOnce(db, 'SELECT * FROM routes ORDER BY id')),
+    triggers: rowsToObjects<WorldTriggerRow>(queryOnce(db, 'SELECT * FROM world_triggers ORDER BY id')),
   }
 }
 
@@ -303,6 +305,20 @@ export function createDbFromSnapshot(
         rt.route_type,
       ])
     }
+    for (const tr of snapshot.triggers ?? []) {
+      exec(
+        'INSERT INTO world_triggers (id, name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          tr.id,
+          tr.name,
+          tr.event_type,
+          tr.condition_json ?? '{}',
+          tr.sql_action,
+          tr.enabled ?? 1,
+          Math.max(3, Math.min(300, Number(tr.cooldown_sec) || 5)),
+        ],
+      )
+    }
     for (const entry of actionLog) {
       exec('INSERT INTO action_log (ts, source, summary, sql_text) VALUES (?, ?, ?, ?)', [
         entry.ts,
@@ -322,7 +338,7 @@ export function createDbFromSnapshot(
 
 export function appendActionLog(
   db: Database,
-  source: 'ui' | 'sql' | 'seed',
+  source: ActionLogRow['source'],
   summary: string,
   sqlText: string,
 ): ActionLogRow {
@@ -439,6 +455,14 @@ export function exportSqlScroll(snapshot: WorldSnapshot): string {
     lines.push(
       `INSERT INTO routes (id, from_island_id, to_island_id, route_type) VALUES (${rt.id}, ${rt.from_island_id}, ${rt.to_island_id}, ${sqlLiteral(rt.route_type)});`,
     )
+  }
+  if (snapshot.triggers?.length) {
+    lines.push('')
+    for (const tr of snapshot.triggers) {
+      lines.push(
+        `INSERT INTO world_triggers (id, name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (${tr.id}, ${sqlLiteral(tr.name)}, ${sqlLiteral(tr.event_type)}, ${sqlLiteral(tr.condition_json)}, ${sqlLiteral(tr.sql_action)}, ${tr.enabled}, ${tr.cooldown_sec});`,
+      )
+    }
   }
   return lines.join('\n')
 }

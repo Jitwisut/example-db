@@ -10,6 +10,10 @@ import type {
   GuestLantern,
   Profile,
   PublishedWorld,
+  SkyBridge,
+  SkyBridgeType,
+  SkyGuild,
+  SkyGuildMember,
   WorldSnapshot,
 } from '../sql/types'
 import { validateChallengeEntry, validateSnapshot } from '../sql/validator'
@@ -17,6 +21,7 @@ import {
   type AuthSession,
   type CloudRepository,
   type CreateChallengeInput,
+  type CreateSkyGuildInput,
   type DraftBundle,
   type ReleaseLanternInput,
   type SaveWorldInput,
@@ -521,5 +526,212 @@ export class SupabaseRepository implements CloudRepository {
       .single()
     if (error) throw new Error(error.message)
     return mapWorldRow(data as WorldRowWithProfile)
+  }
+
+  /* ==================== PHASE 3: SKY BRIDGES, GUILDS & BLITZ ==================== */
+
+  getRealtimeClient(): SupabaseClient {
+    return this.client
+  }
+
+  async listSkyBridges(): Promise<SkyBridge[]> {
+    const { data, error } = await this.client
+      .from('sky_bridges')
+      .select(
+        '*, from_w:worlds!sky_bridges_from_world_id_fkey(id, slug, title), to_w:worlds!sky_bridges_to_world_id_fkey(id, slug, title)',
+      )
+      .order('created_at', { ascending: false })
+    if (error) return []
+    return (data ?? []).map((row: Record<string, unknown>) => {
+      const fromW = (row.from_w as { slug?: string; title?: string } | null) ?? {}
+      const toW = (row.to_w as { slug?: string; title?: string } | null) ?? {}
+      return {
+        id: String(row.id),
+        from_world_id: String(row.from_world_id),
+        to_world_id: String(row.to_world_id),
+        from_slug: fromW.slug ?? '',
+        to_slug: toW.slug ?? '',
+        from_title: fromW.title ?? 'Sky Island',
+        to_title: toW.title ?? 'Sky Island',
+        requester_id: String(row.requester_id),
+        bridge_type: (row.bridge_type as SkyBridgeType) ?? 'lantern_chain',
+        status: (row.status as SkyBridge['status']) ?? 'pending',
+        created_at: String(row.created_at),
+      }
+    })
+  }
+
+  async requestSkyBridge(
+    fromWorldId: string,
+    toWorldId: string,
+    bridgeType: SkyBridgeType,
+  ): Promise<SkyBridge> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนขอเชื่อมสะพานลอยฟ้า')
+    const { data, error } = await this.client
+      .from('sky_bridges')
+      .insert({
+        from_world_id: fromWorldId,
+        to_world_id: toWorldId,
+        requester_id: session.userId,
+        bridge_type: bridgeType,
+        status: 'pending',
+      })
+      .select(
+        '*, from_w:worlds!sky_bridges_from_world_id_fkey(id, slug, title), to_w:worlds!sky_bridges_to_world_id_fkey(id, slug, title)',
+      )
+      .single()
+    if (error) throw new Error(error.message)
+    const row = data as Record<string, unknown>
+    const fromW = (row.from_w as { slug?: string; title?: string } | null) ?? {}
+    const toW = (row.to_w as { slug?: string; title?: string } | null) ?? {}
+    return {
+      id: String(row.id),
+      from_world_id: String(row.from_world_id),
+      to_world_id: String(row.to_world_id),
+      from_slug: fromW.slug ?? '',
+      to_slug: toW.slug ?? '',
+      from_title: fromW.title ?? 'Sky Island',
+      to_title: toW.title ?? 'Sky Island',
+      requester_id: String(row.requester_id),
+      bridge_type: (row.bridge_type as SkyBridgeType) ?? bridgeType,
+      status: (row.status as SkyBridge['status']) ?? 'pending',
+      created_at: String(row.created_at),
+    }
+  }
+
+  async respondSkyBridge(bridgeId: string, accept: boolean): Promise<SkyBridge> {
+    const { data, error } = await this.client
+      .from('sky_bridges')
+      .update({ status: accept ? 'accepted' : 'rejected' })
+      .eq('id', bridgeId)
+      .select(
+        '*, from_w:worlds!sky_bridges_from_world_id_fkey(id, slug, title), to_w:worlds!sky_bridges_to_world_id_fkey(id, slug, title)',
+      )
+      .single()
+    if (error) throw new Error(error.message)
+    const row = data as Record<string, unknown>
+    const fromW = (row.from_w as { slug?: string; title?: string } | null) ?? {}
+    const toW = (row.to_w as { slug?: string; title?: string } | null) ?? {}
+    return {
+      id: String(row.id),
+      from_world_id: String(row.from_world_id),
+      to_world_id: String(row.to_world_id),
+      from_slug: fromW.slug ?? '',
+      to_slug: toW.slug ?? '',
+      from_title: fromW.title ?? 'Sky Island',
+      to_title: toW.title ?? 'Sky Island',
+      requester_id: String(row.requester_id),
+      bridge_type: (row.bridge_type as SkyBridgeType) ?? 'lantern_chain',
+      status: (row.status as SkyBridge['status']) ?? (accept ? 'accepted' : 'rejected'),
+      created_at: String(row.created_at),
+    }
+  }
+
+  async removeSkyBridge(bridgeId: string): Promise<void> {
+    const { error } = await this.client.from('sky_bridges').delete().eq('id', bridgeId)
+    if (error) throw new Error(error.message)
+  }
+
+  async listSkyGuilds(): Promise<SkyGuild[]> {
+    const { data, error } = await this.client
+      .from('sky_guilds')
+      .select(
+        '*, sky_guild_members(world_id, user_id, role, joined_at, worlds(slug, title), profiles(username))',
+      )
+      .order('created_at', { ascending: false })
+    if (error) return []
+    return (data ?? []).map((row: Record<string, unknown>) => {
+      const rawMembers = (row.sky_guild_members as Array<Record<string, unknown>> | null) ?? []
+      const members: SkyGuildMember[] = rawMembers.map((m) => ({
+        world_id: String(m.world_id),
+        world_slug: String((m.worlds as { slug?: string } | null)?.slug ?? ''),
+        world_title: String((m.worlds as { title?: string } | null)?.title ?? 'Sky Island'),
+        owner_id: String(m.user_id),
+        owner_username: String((m.profiles as { username?: string } | null)?.username ?? 'builder'),
+        role: m.role === 'leader' ? 'leader' : 'member',
+        joined_at: String(m.joined_at),
+      }))
+      return {
+        id: String(row.id),
+        slug: String(row.slug),
+        name: String(row.name),
+        emblem: String(row.emblem ?? '✦'),
+        crest_color: String(row.crest_color ?? '#7be8ff'),
+        owner_id: String(row.owner_id),
+        member_world_ids: members.map((m) => m.world_id),
+        members,
+        created_at: String(row.created_at),
+      }
+    })
+  }
+
+  async createSkyGuild(input: CreateSkyGuildInput): Promise<SkyGuild> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนสร้างกิลด์')
+    const slug = `${sanitizeSlug(input.name) || 'guild'}-${Math.random().toString(36).slice(2, 6)}`
+    const { data, error } = await this.client
+      .from('sky_guilds')
+      .insert({
+        slug,
+        name: input.name.trim(),
+        emblem: input.emblem || '✦',
+        crest_color: input.crestColor || '#7be8ff',
+        owner_id: session.userId,
+      })
+      .select()
+      .single()
+    if (error || !data) throw new Error(error?.message ?? 'สร้างกิลด์ไม่สำเร็จ')
+
+    const { error: mErr } = await this.client.from('sky_guild_members').insert({
+      guild_id: data.id,
+      world_id: input.worldId,
+      user_id: session.userId,
+      role: 'leader',
+    })
+    if (mErr) throw new Error(mErr.message)
+    const all = await this.listSkyGuilds()
+    const created = all.find((g) => g.id === data.id)
+    if (!created) throw new Error('โหลดข้อมูลกิลด์ไม่สำเร็จ')
+    return created
+  }
+
+  async joinSkyGuild(guildId: string, worldId: string): Promise<SkyGuild> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนเข้าร่วมกิลด์')
+    const { error } = await this.client.from('sky_guild_members').insert({
+      guild_id: guildId,
+      world_id: worldId,
+      user_id: session.userId,
+      role: 'member',
+    })
+    if (error) throw new Error(error.message)
+    const all = await this.listSkyGuilds()
+    const found = all.find((g) => g.id === guildId)
+    if (!found) throw new Error('ไม่พบกิลด์นี้')
+    return found
+  }
+
+  async leaveSkyGuild(guildId: string, worldId: string): Promise<void> {
+    const { error } = await this.client
+      .from('sky_guild_members')
+      .delete()
+      .eq('guild_id', guildId)
+      .eq('world_id', worldId)
+    if (error) throw new Error(error.message)
+  }
+
+  async awardBlitzReward(
+    placement: number,
+    participants: number,
+  ): Promise<{ stardustAwarded: number; newBalance: number }> {
+    const { data, error } = await this.client.rpc('award_blitz_stardust', {
+      p_placement: placement,
+      p_participants: participants,
+    })
+    if (error) {
+      return { stardustAwarded: 0, newBalance: 0 }
+    }
+    return data as { stardustAwarded: number; newBalance: number }
   }
 }

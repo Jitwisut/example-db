@@ -1,8 +1,8 @@
-# Castle Above Clouds — Phase 1 + Phase 2 (Shared Sky & Build-Off Arena)
+# Castle Above Clouds — Phase 1 + Phase 2 + Phase 3 (Live Social Magic)
 
-เว็บสร้างและแข่งสร้างเกาะปราสาทลอยฟ้า 3D แบบ Real-time PBR เหนือทะเลเมฆ โดยทุกเกาะ อาคาร ของตกแต่ง ตะเกียง ชาวเมือง และเส้นทาง ทำงานอยู่บนฐานข้อมูล **SQLite จริงในเบราว์เซอร์ (`sql.js` WebAssembly Worker)** พร้อมทะเลเมฆรวม 3D, สนามแข่งประจำสัปดาห์, โหวตดวล 1v1, และร้านปลดล็อกของแต่ง Legendary ด้วย Stardust
+เว็บสร้างและแข่งสร้างเกาะปราสาทลอยฟ้า 3D แบบ Real-time PBR เหนือทะเลเมฆ โดยทุกเกาะ อาคาร ของตกแต่ง ตะเกียง ชาวเมือง เส้นทาง และ Living Triggers ทำงานอยู่บนฐานข้อมูล **SQLite จริงในเบราว์เซอร์ (`sql.js` WebAssembly Worker)** พร้อมทะเลเมฆรวม 3D, สะพานและกิลด์ลอยฟ้า, โหมดแข่งสด Sky Blitz, AI-to-SQL Magic Wand, และระบบเสียงบรรยากาศ Web Audio
 
-## ฟีเจอร์ครบทั้ง Phase 1 และ Phase 2
+## ฟีเจอร์ครบทั้ง 3 Phase
 
 ### Phase 1 — Play & Share MVP
 - **Click-to-Build Free Placement:** อาคารปราสาท 11 แบบ + ของตกแต่งแฟนซี 16 ชนิด พร้อม Ghost Preview หมุนทิศ (`R`) และย้าย/แก้ไขได้
@@ -18,6 +18,13 @@
 - **Stardust Treasury & Legendary 3D Cosmetics (`/shop`):** ปลดล็อก **มังกรลอยฟ้า (`sky_dragon`)**, **ประภาคารลำแสงขึ้นฟ้า (`sky_beacon`)**, **วงแหวนรูนรอบเกาะ (`rune_ring`)**, **เสาหินรูนลอยฟ้า (`floating_obelisk`)**, **สภาพอากาศสุริยุปราคา (`eclipse`)**, และ **หลังคาคริสตัล / ออโรร่า**
 - **Admin Panel (`/admin`):** สร้างโจทย์แข่งใหม่จาก Season Theme Presets, เปลี่ยนสถานะรอบ, ปิดรอบ Finalize แจกมงกุฎ Top 3 + Stardust และดูแลเกาะสาธารณะ
 
+### Phase 3 — Live Social Magic
+- **AI-to-SQL Magic Wand (Hybrid 2-Tier):** เสกอาคาร ของตกแต่ง สีหลังคา และสภาพอากาศด้วยภาษาไทยหรืออังกฤษพร้อม SQL Preview และ Undo ได้ ทำงานได้ทันทีโดยไม่ต้องใช้ API Key ผ่าน **Local Smart Thai/EN Spell Engine** และรองรับการต่อ **Gemini API ผ่าน Supabase Edge Function** (`supabase/functions/magic-wand`)
+- **10-Minute Sky Blitz (`/blitz` & `/blitz/:roomCode`):** สนามแข่งสร้างปราสาทสดเรียลไทม์ (เลือก `3 นาที Quick` หรือ `10 นาที Standard`) สร้างเกาะตัวเองที่ตรงกลางพร้อมชมเกาะคู่แข่งงอกเงยรอบตัว รองรับ **Supabase Realtime**, **Cross-Tab `BroadcastChannel`** (เปิด 2 แท็บแข่งกันได้ทันทีใน Local Mode), และ **AI Bots 3 สไตล์** พร้อมช่วง **Cinematic Island Tour & Live Voting**
+- **Living Triggers (Visual Rule Builder + SQL Mode):** ระบบกฎเวทมนตร์ประจำเกาะในตาราง `world_triggers` ตอบสนองเหตุการณ์อัตโนมัติ (`on_visit`, `on_lantern_click`, `on_weather_change`, `on_guest_lantern`, `on_timer_15s`) พร้อม Cooldown และ Safe DML Allowlist
+- **Sky Bridges & Sky Guilds (`/sky`):** เชื่อมสะพานลอยฟ้า 3D (`timber`, `lantern_chain`, `sky_ferry` พร้อมเรือเหาะรับส่งบินไป-กลับ) และก่อตั้ง/เข้าร่วม **Sky Guild (สูงสุด 5 เกาะ)** พร้อมวงแหวนสีประจำกิลด์บนทะเลเมฆรวม
+- **Procedural Web Audio Soundscape & SFX:** ระบบเสียงสังเคราะห์ล้วนผ่าน Web Audio API (เสียงลมภูเขา, ฝนและฟ้าร้องในโหมด Storm, Harmonic Pad ในโหมด Aurora/Eclipse, และเสียงกระดิ่ง/เวทมนตร์/ติ๊กจับเวลา) พร้อมปุ่มปิด-เปิดเสียงบน TopBar
+
 ---
 
 ## วิธีรันในเครื่อง (Development)
@@ -28,13 +35,13 @@ npm install
 npm run dev
 ```
 
-เปิดเบราว์เซอร์ที่ `http://localhost:5180` (ทำงานใน **Local Mode** ทันที — มีเกาะตัวอย่าง 16 เกาะบน Shared Sky, โจทย์แข่งประจำสัปดาห์พร้อม 12 ผลงานให้โหวต 1v1, 1-Click Quick Sign-In รับ 120 ✨ Stardust และสิทธิ์ Dev Admin ทดสอบได้ครบทุกหน้า)
+เปิดเบราว์เซอร์ที่ `http://localhost:5180` (ทำงานใน **Local Mode** ทันที — มีเกาะตัวอย่าง 16 เกาะบน Shared Sky พร้อมสะพานลอยฟ้า 3 เส้นและ 2 กิลด์, โจทย์แข่งประจำสัปดาห์, โหมด Sky Blitz แบบ AI Bots หรือเปิด 2 แท็บเล่นแข่งกันผ่านรหัสห้องเดียวกันได้ทันที!)
 
 ### คำสั่งตรวจสอบและ Build
 
 ```bash
 npm run typecheck   # ตรวจชนิดข้อมูล TypeScript
-npm test            # รันชุดทดสอบอัตโนมัติ (Vitest — 7 ไฟล์ 17 เทสต์)
+npm test            # รันชุดทดสอบอัตโนมัติ (Vitest — 10 ไฟล์ 27 เทสต์)
 npm run build       # สร้างไฟล์ production ใน dist/
 ```
 
@@ -46,9 +53,16 @@ npm run build       # สร้างไฟล์ production ใน dist/
 2. รันไฟล์ SQL Migration ตามลำดับใน SQL Editor ของ Supabase:
    - [supabase/migrations/001_phase1_init.sql](supabase/migrations/001_phase1_init.sql)
    - [supabase/migrations/002_phase2_competition.sql](supabase/migrations/002_phase2_competition.sql)
+   - [supabase/migrations/003_phase3_social.sql](supabase/migrations/003_phase3_social.sql)
 3. คัดลอก `.env.example` เป็น `.env` แล้วใส่ค่า `VITE_SUPABASE_URL` และ `VITE_SUPABASE_ANON_KEY`
-4. ตั้งค่า admin ให้บัญชีของคุณใน Supabase SQL: `UPDATE public.profiles SET is_admin = true WHERE username = 'your_username';`
-5. Deploy โฟลเดอร์ `dist/` ขึ้น Vercel / Netlify / Cloudflare Pages
+4. *(Optional — เปิดใช้ Tier 2 Gemini API สำหรับ Magic Wand):*
+   ```bash
+   supabase secrets set GEMINI_API_KEY="your-gemini-api-key"
+   supabase functions deploy magic-wand
+   ```
+   จากนั้นตั้ง `VITE_ENABLE_GEMINI_WAND=true` ใน `.env` (หากไม่ได้ตั้งค่า ระบบจะใช้ Local Smart Thai/EN Engine โดยอัตโนมัติ)
+5. ตั้งค่า admin ให้บัญชีของคุณใน Supabase SQL: `UPDATE public.profiles SET is_admin = true WHERE username = 'your_username';`
+6. Deploy โฟลเดอร์ `dist/` ขึ้น Vercel / Netlify / Cloudflare Pages
 
 ---
 

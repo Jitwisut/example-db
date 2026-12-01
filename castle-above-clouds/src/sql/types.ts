@@ -104,9 +104,26 @@ export interface RouteRow {
 export interface ActionLogRow {
   seq: number
   ts: number
-  source: 'ui' | 'sql' | 'seed'
+  source: 'ui' | 'sql' | 'seed' | 'wand' | 'trigger'
   summary: string
   sql_text: string
+}
+
+export type TriggerEventType =
+  | 'on_visit'
+  | 'on_lantern_click'
+  | 'on_weather_change'
+  | 'on_timer_15s'
+  | 'on_guest_lantern'
+
+export interface WorldTriggerRow {
+  id: number
+  name: string
+  event_type: TriggerEventType
+  condition_json: string
+  sql_action: string
+  enabled: number
+  cooldown_sec: number
 }
 
 export interface WorldMeta {
@@ -124,6 +141,7 @@ export interface WorldSnapshot {
   residents: ResidentRow[]
   lanterns: LanternRow[]
   routes: RouteRow[]
+  triggers?: WorldTriggerRow[]
 }
 
 export interface WorldStats {
@@ -133,6 +151,7 @@ export interface WorldStats {
   residents: number
   lanterns: number
   routes: number
+  triggers?: number
   maxAltitude: number
 }
 
@@ -266,6 +285,98 @@ export interface SkyNode {
   skyX: number
   skyY: number
   skyZ: number
+}
+
+/* ==================== PHASE 3 LIVE SOCIAL MAGIC ==================== */
+
+export type SkyBridgeType = 'timber' | 'lantern_chain' | 'sky_ferry'
+export type SkyBridgeStatus = 'pending' | 'accepted' | 'rejected'
+
+export interface SkyBridge {
+  id: string
+  from_world_id: string
+  to_world_id: string
+  from_slug: string
+  to_slug: string
+  from_title: string
+  to_title: string
+  requester_id: string
+  bridge_type: SkyBridgeType
+  status: SkyBridgeStatus
+  created_at: string
+}
+
+export interface SkyGuildMember {
+  world_id: string
+  world_slug: string
+  world_title: string
+  owner_id: string
+  owner_username: string
+  role: 'leader' | 'member'
+  joined_at: string
+}
+
+export interface SkyGuild {
+  id: string
+  slug: string
+  name: string
+  emblem: string
+  crest_color: string
+  owner_id: string
+  member_world_ids: string[]
+  members: SkyGuildMember[]
+  created_at: string
+}
+
+export type BlitzPhase = 'lobby' | 'building' | 'touring' | 'results'
+
+export interface BlitzTheme {
+  id: string
+  title: string
+  thaiTitle: string
+  prompt: string
+  recommendedWeather: WeatherPreset
+}
+
+export interface BlitzPlayer {
+  id: string
+  name: string
+  isBot: boolean
+  isHost: boolean
+  botStyle?: 'aurora' | 'fortress' | 'sakura'
+  snapshot: WorldSnapshot
+  revision: number
+  buildingCount: number
+  decorationCount: number
+  votes: number
+  lastEmote?: { icon: string; ts: number } | null
+}
+
+export interface BlitzRoomState {
+  roomCode: string
+  transportMode: 'supabase' | 'local_broadcast'
+  phase: BlitzPhase
+  theme: BlitzTheme
+  durationSec: number
+  remainingSec: number
+  tourIndex: number
+  tourRemainingSec: number
+  botsEnabled: boolean
+  players: BlitzPlayer[]
+  myVotes: Record<string, number> // targetPlayerId -> stars (1..3)
+  rewardClaimed?: boolean
+  stardustAwarded?: number
+}
+
+export interface MagicSpellResult {
+  ok: boolean
+  sql: string
+  explanation: string
+  summary: string
+  tier: 'local' | 'gemini'
+  statementsCount: number
+  warning?: string
+  error?: string
 }
 
 export type SqlParam = string | number | null

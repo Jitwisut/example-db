@@ -72,6 +72,16 @@ CREATE TABLE IF NOT EXISTS routes (
   route_type     TEXT    NOT NULL DEFAULT 'lantern path'
 );
 
+CREATE TABLE IF NOT EXISTS world_triggers (
+  id             INTEGER PRIMARY KEY,
+  name           TEXT    NOT NULL,
+  event_type     TEXT    NOT NULL,
+  condition_json TEXT    NOT NULL DEFAULT '{}',
+  sql_action     TEXT    NOT NULL,
+  enabled        INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  cooldown_sec   INTEGER NOT NULL DEFAULT 5 CHECK (cooldown_sec BETWEEN 3 AND 300)
+);
+
 CREATE TABLE IF NOT EXISTS action_log (
   seq      INTEGER PRIMARY KEY AUTOINCREMENT,
   ts       INTEGER NOT NULL,
