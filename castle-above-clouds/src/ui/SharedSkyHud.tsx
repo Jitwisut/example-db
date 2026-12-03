@@ -1,7 +1,11 @@
-import { Compass, Crown, Eye, Flame, Link2, Mountain, Shield, Sparkles, Swords, X } from 'lucide-react'
-import { useState } from 'react'
+import { ChevronDown, ChevronUp, Compass, Crown, Eye, Hammer, Link2, Mountain, Shield, Swords, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ECONOMY } from '../domain/cosmetics'
 import { WEATHER_PRESETS } from '../engine/weather'
+import { weatherName } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
 import type { SkyBridge, SkyGuild, SkyNode } from '../sql/types'
+import { EmblemIcon, IconButton, PanelHead, Rank, Stardust, useBottomInset } from './kit'
 
 interface SharedSkyHudProps {
   nodes: SkyNode[]
@@ -38,168 +42,155 @@ export function SharedSkyHud({
   onEnterDuel,
   onReturnBuild,
 }: SharedSkyHudProps) {
+  const { t, lang } = usePrefs()
   const [listOpen, setListOpen] = useState(true)
+  const barRef = useRef<HTMLDivElement | null>(null)
+  useBottomInset(barRef)
   const myNode = myUsername ? nodes.find((n) => n.world.owner_username === myUsername) : null
   const activeGuild = activeGuildFilter ? guilds.find((g) => g.id === activeGuildFilter) : null
   const acceptedBridgeCount = bridges.filter((b) => b.status === 'accepted').length
-  const selectedGuild = selectedNode
-    ? guilds.find((g) => g.member_world_ids.includes(selectedNode.world.id))
-    : null
+  const selectedGuild = selectedNode ? guilds.find((g) => g.member_world_ids.includes(selectedNode.world.id)) : null
 
   return (
     <>
-      {/* Left Crown Sky Top 10 Drawer */}
-      <aside className={`sky-rank-drawer glass ${listOpen ? '' : 'collapsed'}`}>
-        <div className="sky-rank-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <Crown size={15} color="#ffd85c" />
-            <div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.18em', color: 'var(--warm)' }}>
-                SHARED SKY · {nodes.length} CASTLES
-              </div>
-              <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>ความสูงเกาะ = อันดับ Elo จริง</div>
+      <aside className="side-list panel" aria-labelledby="sky-ranking-title">
+        <div className="side-list__head">
+          <div>
+            <h2 id="sky-ranking-title" className="panel-title" style={{ fontSize: 'var(--fs-lg)' }}>
+              {t('sky.ranking')}
+            </h2>
+            <div className="field__hint">
+              {t('sky.count', { n: nodes.length })} · {t('sky.rule')}
             </div>
           </div>
-          <button className="mini-btn" onClick={() => setListOpen((v) => !v)}>
-            {listOpen ? 'ซ่อน' : 'อันดับ'}
-          </button>
+          <IconButton
+            label={listOpen ? t('sky.hideList') : t('sky.showList')}
+            icon={listOpen ? ChevronUp : ChevronDown}
+            ghost
+            size="sm"
+            aria-expanded={listOpen}
+            onClick={() => setListOpen((v) => !v)}
+            tipSide="left"
+          />
         </div>
-
-        {listOpen && (
-          <div className="sky-rank-list">
-            {nodes.slice(0, 12).map((n) => {
-              const active = selectedNode?.world.id === n.world.id
-              return (
-                <button
-                  key={n.world.id}
-                  className={`sky-rank-row ${active ? 'active' : ''}`}
-                  onClick={() => {
-                    onSelectNode(n)
-                    onFocusNode(n.world.id)
-                  }}
-                >
-                  <span className={`rank-num ${n.rank <= 3 ? `top-${n.rank}` : ''}`}>
-                    {n.rank <= 3 ? `👑${n.rank}` : `#${n.rank}`}
+        {listOpen ? (
+          <div className="side-list__body">
+            {nodes.slice(0, 12).map((n) => (
+              <button
+                key={n.world.id}
+                type="button"
+                className="list-row"
+                aria-pressed={selectedNode?.world.id === n.world.id}
+                onClick={() => {
+                  onSelectNode(n)
+                  onFocusNode(n.world.id)
+                }}
+              >
+                <Rank n={n.rank} />
+                <span className="list-row__main">
+                  <span className="list-row__title" style={{ display: 'block' }}>
+                    {n.world.title}
                   </span>
-                  <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {n.world.title}
-                    </div>
-                    <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
-                      @{n.world.owner_username} · {n.elo} Elo
-                    </div>
+                  <span className="list-row__meta" style={{ display: 'block' }}>
+                    @{n.world.owner_username} · {t('common.elo', { n: n.elo })}
                   </span>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: n.tier === 'crown' ? 'var(--warm)' : 'var(--cyan)' }}>
-                    {n.skyAltitude}m
-                  </span>
-                </button>
-              )
-            })}
+                </span>
+                <span className={`num ${n.tier === 'crown' ? 'text-brass' : 'muted'}`} style={{ fontSize: 'var(--fs-xs)' }}>
+                  {t('common.meters', { n: n.skyAltitude })}
+                </span>
+              </button>
+            ))}
           </div>
-        )}
+        ) : null}
       </aside>
 
-      {/* Selected Floating Island Info Card */}
-      {selectedNode && (
-        <aside className="inspector-card glass-strong" style={{ top: 82 }}>
-          <div className="inspector-head">
-            <div>
-              <div className="inspector-kicker">
-                {selectedNode.tier === 'crown' ? `👑 CROWN SKY · RANK #${selectedNode.rank}` : `SKY RANK #${selectedNode.rank}`}
-              </div>
-              <h3 className="inspector-title">{selectedNode.world.title}</h3>
+      {selectedNode ? (
+        <aside className="inspector panel" aria-label={selectedNode.world.title}>
+          <PanelHead
+            eyebrow={
+              selectedNode.tier === 'crown' ? (
+                <>
+                  <Crown size={13} aria-hidden="true" /> {t('sky.crownRank', { n: selectedNode.rank })}
+                </>
+              ) : (
+                t('common.rank', { n: selectedNode.rank })
+              )
+            }
+            title={selectedNode.world.title}
+            onClose={() => onSelectNode(null)}
+          />
+          <div className="field__hint">{t('common.by', { user: selectedNode.world.owner_username })}</div>
+          <div className="row">
+            <span className="chip chip--brass">{t('common.meters', { n: selectedNode.skyAltitude })}</span>
+            <span className="chip chip--sky">{t('common.elo', { n: selectedNode.elo })}</span>
+            <span className="chip">{weatherName(WEATHER_PRESETS[selectedNode.world.weather] ?? WEATHER_PRESETS.moonlit, lang)}</span>
+          </div>
+          <div className="field__hint">
+            {t('explore.stats', {
+              b: selectedNode.world.stats?.buildings ?? 0,
+              d: selectedNode.world.stats?.decorations ?? 0,
+              l: selectedNode.world.stats?.lanterns ?? 0,
+            })}{' '}
+            · {t('common.visits', { n: selectedNode.world.visit_count })}
+          </div>
+          {selectedGuild ? (
+            <div className="row" style={{ color: selectedGuild.crest_color, fontSize: 'var(--fs-sm)' }}>
+              <EmblemIcon value={selectedGuild.emblem} size={15} />
+              {t('sky.guildOf', { name: selectedGuild.name, n: selectedGuild.members.length })}
             </div>
-            <button className="mini-btn" onClick={() => onSelectNode(null)}>
-              <X size={14} />
-            </button>
-          </div>
-
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-soft)' }}>
-            by @{selectedNode.world.owner_username}
-          </div>
-
-          <div className="btn-row">
-            <span className="mode-badge" style={{ color: 'var(--warm)', borderColor: 'rgba(242,194,123,0.45)' }}>
-              {selectedNode.skyAltitude} m
-            </span>
-            <span className="mode-badge" style={{ color: 'var(--cyan)', borderColor: 'rgba(123,232,255,0.45)' }}>
-              {selectedNode.elo} Elo
-            </span>
-            <span className="mode-badge">
-              {(WEATHER_PRESETS[selectedNode.world.weather] ?? WEATHER_PRESETS.moonlit).thaiLabel}
-            </span>
-          </div>
-
-          <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
-            อาคาร {selectedNode.world.stats?.buildings ?? 0} · ของแต่ง {selectedNode.world.stats?.decorations ?? 0} ·{' '}
-            {selectedNode.world.visit_count} visits
-          </div>
-
-          {selectedGuild && (
-            <div style={{ fontSize: 12, color: selectedGuild.crest_color }}>
-              {selectedGuild.emblem} สังกัดกิลด์ <strong>{selectedGuild.name}</strong> ({selectedGuild.members.length}/5)
-            </div>
-          )}
-
-          <button
-            className="pill-btn primary"
-            style={{ justifyContent: 'center' }}
-            onClick={() => onVisitWorld(selectedNode.world.slug)}
-          >
-            <Compass size={14} /> บินเข้าเยี่ยมชมเกาะนี้ & ปล่อยโคม →
+          ) : null}
+          <button type="button" className="btn btn--primary btn--block" onClick={() => onVisitWorld(selectedNode.world.slug)}>
+            <Compass size={16} aria-hidden="true" /> {t('sky.visit')}
           </button>
-          <button
-            className="mini-btn"
-            style={{ justifyContent: 'center' }}
-            onClick={() => onOpenSocialModal('bridges', selectedNode.world.id)}
-          >
-            <Link2 size={13} /> ขอเชื่อมสะพานลอยฟ้ากับเกาะนี้
+          <button type="button" className="btn btn--block" onClick={() => onOpenSocialModal('bridges', selectedNode.world.id)}>
+            <Link2 size={15} aria-hidden="true" /> {t('sky.requestBridge')}
           </button>
         </aside>
-      )}
+      ) : null}
 
-      {/* Bottom Shared Sky Navigation Bar */}
-      <div className="visitor-bar glass-strong">
-        <button className="mini-btn" onClick={onFocusCrownRing}>
-          <Crown size={14} color="#ffd85c" /> Crown Ring
+      <div ref={barRef} className="hud-bottom panel" role="toolbar" aria-label={t('sky.hudLabel')}>
+        <button type="button" className="btn btn--ghost" onClick={onFocusCrownRing}>
+          <Crown size={16} className="text-brass" aria-hidden="true" /> {t('sky.crownRing')}
         </button>
-        <button className="mini-btn" onClick={onFocusAllSky}>
-          <Eye size={14} /> มุมกว้าง
+        <button type="button" className="btn btn--ghost" onClick={onFocusAllSky}>
+          <Eye size={16} aria-hidden="true" /> {t('sky.wide')}
         </button>
-        <button className="mini-btn" onClick={() => onOpenSocialModal('bridges', null)}>
-          <Link2 size={14} color="#7be8ff" /> สะพาน ({acceptedBridgeCount})
+        <button type="button" className="btn btn--ghost" onClick={() => onOpenSocialModal('bridges', null)}>
+          <Link2 size={16} aria-hidden="true" /> {t('sky.bridges', { n: acceptedBridgeCount })}
         </button>
-        <button className="mini-btn" onClick={() => onOpenSocialModal('guilds', null)}>
-          <Shield size={14} color="#66f5c2" /> กิลด์ ({guilds.length})
+        <button type="button" className="btn btn--ghost" onClick={() => onOpenSocialModal('guilds', null)}>
+          <Shield size={16} aria-hidden="true" /> {t('sky.guilds', { n: guilds.length })}
         </button>
-        {activeGuild && (
-          <button className="mini-btn active" onClick={onClearGuildFilter}>
-            {activeGuild.emblem} {activeGuild.name} ×
+        {activeGuild ? (
+          <button type="button" className="btn is-active" onClick={onClearGuildFilter}>
+            <EmblemIcon value={activeGuild.emblem} size={15} /> {t('sky.clearGuild', { name: activeGuild.name })}
+            <X size={14} aria-hidden="true" />
           </button>
-        )}
-        {myNode && (
+        ) : null}
+        {myNode ? (
           <button
-            className="mini-btn"
+            type="button"
+            className="btn btn--ghost"
             onClick={() => {
               onSelectNode(myNode)
               onFocusNode(myNode.world.id)
             }}
           >
-            <Mountain size={14} /> เกาะของฉัน (#{myNode.rank})
+            <Mountain size={16} aria-hidden="true" /> {t('sky.myIsland', { n: myNode.rank })}
           </button>
-        )}
-        <button className="pill-btn primary" onClick={onEnterDuel}>
-          <Swords size={14} /> โหวต 1v1 (+15 ✨)
+        ) : null}
+        <button type="button" className="btn btn--primary" onClick={onEnterDuel}>
+          <Swords size={16} aria-hidden="true" /> {t('nav.duel')} <Stardust amount={`+${ECONOMY.rewardVote}`} size={12} />
         </button>
-        <button className="pill-btn" onClick={onReturnBuild}>
-          <Sparkles size={14} /> สร้างเกาะ
+        <button type="button" className="btn" onClick={onReturnBuild}>
+          <Hammer size={16} aria-hidden="true" /> {t('nav.build')}
         </button>
       </div>
     </>
   )
 }
 
-/** Small floating pill shown inside /build when user clicks a distant Crown Sky Champion on the horizon */
+/** Shown in the builder when a distant champion island on the horizon is clicked */
 export function CrownHorizonPopup({
   node,
   onClose,
@@ -211,28 +202,28 @@ export function CrownHorizonPopup({
   onVisit: (slug: string) => void
   onOpenSharedSky: () => void
 }) {
+  const { t } = usePrefs()
   if (!node) return null
   return (
-    <aside className="inspector-card glass-strong" style={{ top: 118 }}>
-      <div className="inspector-head">
-        <div>
-          <div className="inspector-kicker">👑 CROWN SKY HORIZON · #{node.rank}</div>
-          <h3 className="inspector-title">{node.world.title}</h3>
-        </div>
-        <button className="mini-btn" onClick={onClose}>
-          <X size={14} />
+    <aside className="inspector panel" aria-label={node.world.title}>
+      <PanelHead
+        eyebrow={
+          <>
+            <Crown size={13} aria-hidden="true" /> {t('crown.title', { n: node.rank })}
+          </>
+        }
+        title={node.world.title}
+        onClose={onClose}
+      />
+      <p className="quote" style={{ fontSize: 'var(--fs-sm)', color: 'var(--ink-2)' }}>
+        {t('crown.desc', { user: node.world.owner_username, alt: node.skyAltitude, elo: node.elo })}
+      </p>
+      <div className="grid-2">
+        <button type="button" className="btn btn--primary" onClick={() => onVisit(node.world.slug)}>
+          <Compass size={15} aria-hidden="true" /> {t('crown.visit')}
         </button>
-      </div>
-      <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', lineHeight: 1.55 }}>
-        เกาะแชมป์อันดับ #{node.rank} ของ <strong>@{node.world.owner_username}</strong> ลอยอยู่ที่ความสูง{' '}
-        <strong style={{ color: 'var(--warm)' }}>{node.skyAltitude} m</strong> ({node.elo} Elo)
-      </div>
-      <div className="btn-row">
-        <button className="pill-btn primary" onClick={() => onVisit(node.world.slug)}>
-          <Flame size={13} /> บินขึ้นไปเยี่ยมชม
-        </button>
-        <button className="mini-btn" onClick={onOpenSharedSky}>
-          ดูทะเลเมฆรวม (/sky)
+        <button type="button" className="btn" onClick={onOpenSharedSky}>
+          {t('crown.openSky')}
         </button>
       </div>
     </aside>

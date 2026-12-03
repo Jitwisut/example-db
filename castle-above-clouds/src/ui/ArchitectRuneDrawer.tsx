@@ -1,52 +1,42 @@
-import {
-  BookOpen,
-  Code2,
-  Database,
-  Download,
-  ExternalLink,
-  Play,
-  Sparkles,
-  Terminal,
-  X,
-} from 'lucide-react'
+import { CircleAlert, CircleCheck, Database, Download, Eraser, ExternalLink, Play, ScrollText, Table2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { StatementResult, TableSchemaInfo } from '../sql/types'
+import { PanelHead, Switch } from './kit'
 
-interface RuneSpell {
-  label: string
-  sql: string
-}
-
-const RUNE_SPELLS: RuneSpell[] = [
+const RUNE_SPELLS: { key: TKey; sql: string }[] = [
   {
-    label: '✨ Aurora Lanterns',
+    key: 'rune.spell.aurora',
     sql: `UPDATE lanterns\nSET color = CASE id % 3 WHEN 0 THEN 'cyan' WHEN 1 THEN 'purple' ELSE 'pink' END,\n    brightness = 0.95,\n    active = 1;`,
   },
   {
-    label: '👑 Gilded Roofs',
+    key: 'rune.spell.gilded',
     sql: `UPDATE buildings\nSET roof_color = 'gold'\nWHERE type IN ('keep', 'tower', 'observatory');`,
   },
   {
-    label: '🏰 Spawn Rune Tower',
+    key: 'rune.spell.tower',
     sql: `INSERT INTO buildings (island_id, name, type, roof_color)\nVALUES (1, 'Rune Spire', 'tower', 'purple');`,
   },
   {
-    label: '🌸 Plant Glow Tree',
+    key: 'rune.spell.glow',
     sql: `INSERT INTO decorations (island_id, kind, color)\nVALUES (1, 'glow_tree', 'cyan');`,
   },
   {
-    label: '🌉 JOIN Isle',
+    key: 'rune.spell.join',
     sql: `SELECT buildings.name AS building,\n       islands.name   AS island\nFROM buildings\nJOIN islands\n  ON buildings.island_id = islands.id;`,
   },
   {
-    label: '📊 GROUP BY Roof',
+    key: 'rune.spell.group',
     sql: `SELECT roof_color, COUNT(*) AS total\nFROM buildings\nGROUP BY roof_color;`,
   },
   {
-    label: '🔎 ORDER BY Altitude',
+    key: 'rune.spell.order',
     sql: `SELECT name, altitude, district\nFROM islands\nORDER BY altitude DESC;`,
   },
 ]
+
+const MAX_ROWS = 30
 
 interface ArchitectRuneDrawerProps {
   open: boolean
@@ -83,6 +73,7 @@ export function ArchitectRuneDrawer({
   onExportDb,
   onClearViz,
 }: ArchitectRuneDrawerProps) {
+  const { t } = usePrefs()
   const [sql, setSql] = useState(RUNE_SPELLS[0].sql)
   const [showGuide, setShowGuide] = useState(false)
 
@@ -97,123 +88,101 @@ export function ArchitectRuneDrawer({
   if (!open) return null
 
   return (
-    <aside className="rune-drawer glass-strong" aria-label="Architect Rune SQL Console">
-      <div className="rune-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Sparkles size={15} color="#7be8ff" />
-          <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.2em', color: 'var(--cyan)' }}>
-              ARCHITECT RUNE · SQLITE WASM
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>คัมภีร์ SQL ลับ — คุมทั้งเกาะด้วยคำสั่งจริง</div>
-          </div>
-        </div>
-        <button className="mini-btn" onClick={onClose} aria-label="Close Rune Drawer">
-          <X size={14} />
-        </button>
+    <aside
+      className="drawer drawer--left drawer--rune panel"
+      aria-labelledby="rune-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+    >
+      <div className="drawer__head">
+        <PanelHead
+          titleId="rune-title"
+          icon={
+            <span className="drawer-title-icon">
+              <ScrollText size={18} aria-hidden="true" />
+            </span>
+          }
+          title={t('rune.title')}
+          eyebrow={t('rune.sub')}
+          onClose={onClose}
+        />
       </div>
 
-      <div className="rune-body">
-        <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-          <div className="btn-row">
-            <button
-              className={`mini-btn ${!showGuide ? 'active' : ''}`}
-              style={!showGuide ? { borderColor: 'var(--cyan)', color: 'var(--cyan)' } : undefined}
-              onClick={() => setShowGuide(false)}
-            >
-              <Terminal size={13} /> Rune Console
-            </button>
-            <button
-              className={`mini-btn ${showGuide ? 'active' : ''}`}
-              style={showGuide ? { borderColor: 'var(--cyan)', color: 'var(--cyan)' } : undefined}
-              onClick={() => {
-                setShowGuide(true)
-                onRefreshSchema()
-              }}
-            >
-              <BookOpen size={13} /> Table Guide
-            </button>
-          </div>
-
-          <button className="mini-btn" onClick={onToggleTicker} title="แสดงคำสั่ง SQL สดทุกครั้งที่คลิกสร้าง">
-            <Code2 size={13} /> Ticker: {tickerEnabled ? 'ON' : 'OFF'}
+      <div className="drawer__body">
+        <div className="seg seg--block" role="tablist" aria-label={t('rune.view')}>
+          <button type="button" role="tab" aria-selected={!showGuide} className="seg__item" onClick={() => setShowGuide(false)}>
+            <ScrollText size={15} aria-hidden="true" /> {t('rune.console')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={showGuide}
+            className="seg__item"
+            onClick={() => {
+              setShowGuide(true)
+              onRefreshSchema()
+            }}
+          >
+            <Table2 size={15} aria-hidden="true" /> {t('rune.guide')}
           </button>
         </div>
 
         {showGuide ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.5 }}>
-              ทุกการคลิกวางอาคาร ของตกแต่ง และตะเกียง ถูกเก็บอยู่ใน SQLite 6 ตารางนี้จริง ๆ กดปุ่มเพื่อลอง Query ได้เลย:
-            </div>
-            {tables.map((t) => (
-              <div
-                key={t.name}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 9,
-                  padding: 10,
-                  background: 'rgba(255,255,255,0.025)',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <strong style={{ fontFamily: 'var(--mono)', fontSize: 12.5, color: 'var(--warm)' }}>{t.name}</strong>
-                  <span style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
-                    {t.rowCount} ROWS
-                  </span>
+          <div className="stack">
+            <p className="field__hint" style={{ margin: 0, fontSize: 'var(--fs-sm)', lineHeight: 'var(--lh-text)' }}>
+              {t('rune.guideIntro')}
+            </p>
+            {tables.map((tb) => (
+              <div key={tb.name} className="box stack-sm">
+                <div className="row-between">
+                  <strong className="mono text-brass">{tb.name}</strong>
+                  <span className="field__hint num">{t('rune.rows', { n: tb.rowCount })}</span>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
-                  {t.columns.map((c) => (
-                    <span
-                      key={c.name}
-                      style={{
-                        fontFamily: 'var(--mono)',
-                        fontSize: 10,
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        border: '1px solid var(--line)',
-                        color: c.pk ? 'var(--warm)' : c.fk ? 'var(--cyan)' : 'var(--ink-soft)',
-                      }}
-                    >
+                <div className="row" style={{ gap: '0.3rem' }}>
+                  {tb.columns.map((c) => (
+                    <span key={c.name} className={`chip mono ${c.pk ? 'chip--brass' : c.fk ? 'chip--sky' : ''}`}>
                       {c.name}
-                      {c.pk ? ' PK' : c.fk ? ` → ${c.fk.table}` : ''}
+                      {c.pk ? ' · PK' : c.fk ? ` → ${c.fk.table}` : ''}
                     </span>
                   ))}
                 </div>
                 <button
-                  className="mini-btn"
+                  type="button"
+                  className="btn btn--sm"
+                  style={{ alignSelf: 'flex-start' }}
                   onClick={() => {
-                    const q = `SELECT * FROM ${t.name} ORDER BY id;`
+                    const q = `SELECT * FROM ${tb.name} ORDER BY id;`
                     setSql(q)
                     setShowGuide(false)
                     onRunSql(q)
                   }}
                 >
-                  SELECT * FROM {t.name} →
+                  <Play size={14} aria-hidden="true" />
+                  <span className="mono">SELECT * FROM {tb.name}</span>
                 </button>
               </div>
             ))}
           </div>
         ) : (
           <>
-            <div>
-              <div className="field-label">เวทมนตร์คำสั่งลัด (Rune Spells)</div>
-              <div className="spell-chips">
+            <div className="stack-sm">
+              <span className="field__label">{t('rune.spells')}</span>
+              <div className="row" style={{ gap: '0.35rem' }}>
                 {RUNE_SPELLS.map((sp) => (
-                  <button
-                    key={sp.label}
-                    className="spell-chip"
-                    onClick={() => {
-                      setSql(sp.sql)
-                    }}
-                  >
-                    {sp.label}
+                  <button key={sp.key} type="button" className="btn btn--sm" aria-pressed={sql === sp.sql} onClick={() => setSql(sp.sql)}>
+                    {t(sp.key)}
                   </button>
                 ))}
               </div>
             </div>
 
             <textarea
-              className="sql-textarea"
+              className="textarea textarea--code"
+              style={{ minHeight: '8rem' }}
               value={sql}
               spellCheck={false}
               onChange={(e) => setSql(e.target.value)}
@@ -223,87 +192,76 @@ export function ArchitectRuneDrawer({
                   onRunSql(sql)
                 }
               }}
-              aria-label="SQL Rune Input"
+              aria-label={t('rune.editor')}
+              aria-keyshortcuts="Meta+Enter Control+Enter"
             />
 
-            <div className="btn-row">
-              <button
-                className="pill-btn primary"
-                disabled={running}
-                onClick={() => onRunSql(sql)}
-                style={{ padding: '7px 14px' }}
-              >
-                <Play size={13} /> RUN RUNE (⌘↵)
+            <div className="row">
+              <button type="button" className="btn btn--primary" disabled={running} aria-busy={running} onClick={() => onRunSql(sql)}>
+                <Play size={15} aria-hidden="true" /> {t('rune.run')}
+                <span className="kbd" style={{ background: 'transparent', color: 'inherit', borderColor: 'rgba(27,19,6,0.35)' }} aria-hidden="true">
+                  ⌘↵
+                </span>
               </button>
-              <button className="mini-btn" onClick={onClearViz}>
-                ล้างไฮไลต์ 3D
+              <button type="button" className="btn btn--ghost" onClick={onClearViz}>
+                <Eraser size={15} aria-hidden="true" /> {t('rune.clearViz')}
               </button>
             </div>
 
-            {statusText && (
-              <div
-                style={{
-                  fontFamily: 'var(--mono)',
-                  fontSize: 11,
-                  color: statusError ? 'var(--danger)' : 'var(--warm)',
-                  lineHeight: 1.5,
-                }}
-              >
-                {statusText}
+            {statusText ? (
+              <div className={`notice ${statusError ? 'notice--error' : 'notice--ok'}`} role={statusError ? 'alert' : 'status'}>
+                {statusError ? <CircleAlert size={15} aria-hidden="true" /> : <CircleCheck size={15} aria-hidden="true" />}
+                <span className="mono" style={{ fontSize: 'var(--fs-xs)' }}>
+                  {statusText}
+                </span>
               </div>
-            )}
+            ) : null}
 
-            {lastResult && lastResult.columns.length > 0 && (
-              <div className="sql-result-box">
-                <table>
-                  <thead>
-                    <tr>
-                      {lastResult.columns.map((c) => (
-                        <th key={c}>{c}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lastResult.rows.slice(0, 30).map((row, rIdx) => (
-                      <tr key={rIdx}>
-                        {row.map((val, cIdx) => (
-                          <td key={cIdx}>{val === null ? 'NULL' : String(val)}</td>
+            {lastResult && lastResult.columns.length > 0 ? (
+              <div className="stack-sm">
+                <div className="result-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        {lastResult.columns.map((c) => (
+                          <th key={c} scope="col">
+                            {c}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {lastResult.rows.slice(0, MAX_ROWS).map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((val, cIdx) => (
+                            <td key={cIdx}>{val === null ? 'NULL' : String(val)}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {lastResult.rows.length > MAX_ROWS ? (
+                  <span className="field__hint">{t('rune.firstRows', { shown: MAX_ROWS, total: lastResult.rows.length })}</span>
+                ) : null}
               </div>
-            )}
+            ) : null}
+
+            <Switch checked={tickerEnabled} onChange={onToggleTicker} label={t('rune.ticker')} />
           </>
         )}
+      </div>
 
-        <div
-          style={{
-            marginTop: 'auto',
-            paddingTop: 10,
-            borderTop: '1px solid var(--line)',
-            display: 'flex',
-            gap: 6,
-            flexWrap: 'wrap',
-          }}
-        >
-          <button className="mini-btn" onClick={onExportSql}>
-            <Download size={12} /> Export .sql Scroll
-          </button>
-          <button className="mini-btn" onClick={onExportDb}>
-            <Database size={12} /> Download .db
-          </button>
-          <a
-            className="mini-btn"
-            href="/legacy/classic.html"
-            target="_blank"
-            rel="noreferrer"
-            style={{ textDecoration: 'none' }}
-          >
-            <ExternalLink size={12} /> Classic Lab
-          </a>
-        </div>
+      <div className="drawer__foot">
+        <button type="button" className="btn btn--sm btn--ghost" onClick={onExportSql}>
+          <Download size={14} aria-hidden="true" /> {t('rune.exportSql')}
+        </button>
+        <button type="button" className="btn btn--sm btn--ghost" onClick={onExportDb}>
+          <Database size={14} aria-hidden="true" /> {t('rune.exportDb')}
+        </button>
+        <a className="btn btn--sm btn--ghost" href="/legacy/classic.html" target="_blank" rel="noreferrer">
+          <ExternalLink size={14} aria-hidden="true" /> {t('rune.classic')}
+        </a>
       </div>
     </aside>
   )

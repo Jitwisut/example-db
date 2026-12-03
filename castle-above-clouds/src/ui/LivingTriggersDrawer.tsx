@@ -1,15 +1,14 @@
-import { Code2, Cpu, Play, Plus, Power, Trash2, Wand2, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, Play, Plus, Power, PowerOff, Trash2, Workflow } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import {
-  TRIGGER_EVENTS,
-  VISUAL_ACTION_PRESETS,
-  type VisualActionId,
-  compileVisualTrigger,
-} from '../domain/triggers'
+import { TRIGGER_EVENTS, VISUAL_ACTION_PRESETS, type VisualActionId, compileVisualTrigger } from '../domain/triggers'
 import { COLOR_PALETTE } from '../engine/colors'
 import { WEATHER_LIST } from '../engine/weather'
+import { triggerEventName, visualActionName, weatherName } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { TriggerEventType, WeatherPreset, WorldTriggerRow } from '../sql/types'
 import { validateSafeWorldSql } from '../sql/validator'
+import { ConfirmButton, ErrorNote, Field, IconButton, PanelHead, Swatches } from './kit'
 
 interface LivingTriggersDrawerProps {
   open: boolean
@@ -36,17 +35,16 @@ export function LivingTriggersDrawer({
   onDeleteTrigger,
   onTestFireTrigger,
 }: LivingTriggersDrawerProps) {
+  const { t, lang } = usePrefs()
   const [mode, setMode] = useState<'visual' | 'sql'>('visual')
-  const [name, setName] = useState('พายุปลุกปราสาท')
+  const [name, setName] = useState(() => t('rules.defaultName'))
   const [eventType, setEventType] = useState<TriggerEventType>('on_weather_change')
   const [weatherCond, setWeatherCond] = useState<WeatherPreset | 'any'>('storm')
   const [actionId, setActionId] = useState<VisualActionId>('lantern_color_bright')
   const [color, setColor] = useState('gold')
   const [targetWeather, setTargetWeather] = useState<WeatherPreset>('aurora')
   const [cooldownSec, setCooldownSec] = useState(5)
-  const [customSql, setCustomSql] = useState(
-    "UPDATE lanterns SET active = 1, brightness = 1.0, color = 'cyan';",
-  )
+  const [customSql, setCustomSql] = useState("UPDATE lanterns SET active = 1, brightness = 1.0, color = 'cyan';")
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
@@ -74,20 +72,20 @@ export function LivingTriggersDrawer({
 
   if (!open) return null
 
+  const full = triggers.length >= 12
+
   const handleAdd = async () => {
     setErr(null)
     if (!sqlCheck.ok) {
-      setErr(sqlCheck.error ?? 'SQL ไม่ผ่านเกณฑ์ความปลอดภัย')
+      setErr(sqlCheck.error ?? t('rules.unsafe'))
       return
     }
     setSaving(true)
     try {
       const condJson =
-        eventType === 'on_weather_change' && weatherCond !== 'any'
-          ? JSON.stringify({ weather: weatherCond })
-          : '{}'
+        eventType === 'on_weather_change' && weatherCond !== 'any' ? JSON.stringify({ weather: weatherCond }) : '{}'
       await onCreateTrigger({
-        name: name.trim() || 'Living Rule',
+        name: name.trim() || t('rules.defaultName'),
         event_type: eventType,
         condition_json: mode === 'visual' ? compiledVisual.condition_json : condJson,
         sql_action: activeSql.trim(),
@@ -100,242 +98,242 @@ export function LivingTriggersDrawer({
     }
   }
 
+  const colorOptions = COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))
+
   return (
-    <aside className="triggers-drawer glass-strong" aria-label="Living Triggers">
-      <div className="drawer-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Cpu size={15} color="#7be8ff" />
-          <div>
-            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Living Triggers</div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
-              REACTIVE CASTLE RULES · {triggers.length}/12
-            </div>
-          </div>
-        </div>
-        <button className="mini-btn" onClick={onClose}>
-          <X size={14} />
-        </button>
+    <aside
+      className="drawer drawer--right panel"
+      aria-labelledby="rules-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+    >
+      <div className="drawer__head">
+        <PanelHead
+          titleId="rules-title"
+          icon={
+            <span className="drawer-title-icon">
+              <Workflow size={18} aria-hidden="true" />
+            </span>
+          }
+          title={t('rules.title')}
+          eyebrow={t('rules.count', { n: triggers.length })}
+          onClose={onClose}
+        />
       </div>
 
-      {/* Mode Switcher */}
-      <div className="btn-row">
-        <button
-          type="button"
-          className={`mini-btn ${mode === 'visual' ? 'active' : ''}`}
-          onClick={() => setMode('visual')}
-        >
-          <Wand2 size={12} /> Visual Rule Builder
-        </button>
-        <button
-          type="button"
-          className={`mini-btn ${mode === 'sql' ? 'active' : ''}`}
-          onClick={() => {
-            setCustomSql(compiledVisual.sql_action)
-            setMode('sql')
-          }}
-        >
-          <Code2 size={12} /> SQL Mode
-        </button>
-      </div>
-
-      {/* Rule Creation Form */}
-      <div className="trigger-builder-box">
-        <div className="field">
-          <label>ชื่อกฎเวทมนตร์</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
-        </div>
-
-        <div className="field">
-          <label>เมื่อเกิดเหตุการณ์ (Event)</label>
-          <select
-            value={eventType}
-            onChange={(e) => setEventType(e.target.value as TriggerEventType)}
-          >
-            {TRIGGER_EVENTS.map((ev) => (
-              <option key={ev.type} value={ev.type}>
-                {ev.thaiLabel} ({ev.type})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {eventType === 'on_weather_change' && (
-          <div className="field">
-            <label>เงื่อนไขสภาพอากาศ</label>
-            <select
-              value={weatherCond}
-              onChange={(e) => setWeatherCond(e.target.value as WeatherPreset | 'any')}
-            >
-              <option value="any">ทุกสภาพอากาศ (Any)</option>
-              {WEATHER_LIST.map((w) => (
-                <option key={w.id} value={w.id}>
-                  เฉพาะตอนเปลี่ยนเป็น {w.thaiLabel} ({w.id})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {mode === 'visual' ? (
-          <>
-            <div className="field">
-              <label>ให้ปราสาททำอะไร (Action)</label>
-              <select
-                value={actionId}
-                onChange={(e) => {
-                  const id = e.target.value as VisualActionId
-                  setActionId(id)
-                  const p = VISUAL_ACTION_PRESETS.find((x) => x.id === id)
-                  if (p) {
-                    if (p.defaultColor) setColor(p.defaultColor)
-                    if (p.defaultWeather) setTargetWeather(p.defaultWeather)
-                    setCooldownSec(p.defaultCooldown)
-                  }
-                }}
-              >
-                {VISUAL_ACTION_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.thaiLabel}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {selectedPreset.needsColor && (
-              <div className="field">
-                <label>เลือกสี</label>
-                <div className="swatch-row">
-                  {COLOR_PALETTE.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={`swatch ${color === c.id ? 'active' : ''}`}
-                      style={{ background: c.hex }}
-                      title={c.label}
-                      onClick={() => setColor(c.id)}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {selectedPreset.needsWeather && (
-              <div className="field">
-                <label>เปลี่ยนเป็นสภาพอากาศ</label>
-                <select
-                  value={targetWeather}
-                  onChange={(e) => setTargetWeather(e.target.value as WeatherPreset)}
-                >
-                  {WEATHER_LIST.filter((w) => !w.lockedKey).map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.thaiLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="trigger-sql-preview">
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--cyan)', marginBottom: 4 }}>
-                LIVE SQL PREVIEW
-              </div>
-              <code>{compiledVisual.sql_action}</code>
-            </div>
-          </>
-        ) : (
-          <div className="field">
-            <label>คำสั่ง SQL Action (อนุญาตเฉพาะ INSERT / UPDATE / DELETE บนตารางโลก)</label>
-            <textarea
-              rows={3}
-              value={customSql}
-              onChange={(e) => setCustomSql(e.target.value)}
-              style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }}
-            />
-            <div
-              style={{
-                fontFamily: 'var(--mono)',
-                fontSize: 10.5,
-                color: sqlCheck.ok ? 'var(--ok)' : 'var(--err)',
-              }}
-            >
-              {sqlCheck.ok ? '✓ Safe World DML Verified' : `⚠ ${sqlCheck.error}`}
-            </div>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <label style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-            Cooldown (วิ):{' '}
-            <input
-              type="number"
-              min={3}
-              max={300}
-              value={cooldownSec}
-              onChange={(e) => setCooldownSec(Number(e.target.value) || 5)}
-              style={{ width: 62, marginLeft: 4 }}
-            />
-          </label>
+      <div className="drawer__body">
+        <div className="seg seg--block" role="group" aria-label={t('rules.mode')}>
+          <button type="button" className="seg__item" aria-pressed={mode === 'visual'} onClick={() => setMode('visual')}>
+            {t('rules.visual')}
+          </button>
           <button
             type="button"
-            className="pill-btn primary"
-            disabled={saving || !sqlCheck.ok || triggers.length >= 12}
-            onClick={() => void handleAdd()}
+            className="seg__item"
+            aria-pressed={mode === 'sql'}
+            onClick={() => {
+              setCustomSql(compiledVisual.sql_action)
+              setMode('sql')
+            }}
           >
-            <Plus size={14} /> เพิ่มกฎนี้
+            {t('rules.sql')}
           </button>
         </div>
 
-        {err && <div style={{ fontSize: 12, color: 'var(--err)' }}>⚠ {err}</div>}
-      </div>
+        <div className="stack">
+          <Field label={t('rules.name')}>
+            {(id) => <input id={id} className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />}
+          </Field>
 
-      {/* Existing Triggers List */}
-      <div className="trigger-list">
-        {triggers.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'center', padding: '14px 8px' }}>
-            ยังไม่มี Living Trigger บนเกาะนี้ ลองเพิ่มกฎด้านบนเพื่อให้ปราสาทมีชีวิต!
-          </div>
-        ) : (
-          triggers.map((tr) => {
-            const evLabel = TRIGGER_EVENTS.find((e) => e.type === tr.event_type)?.thaiLabel ?? tr.event_type
-            return (
-              <div key={tr.id} className={`trigger-item ${tr.enabled ? '' : 'disabled'}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <strong style={{ fontSize: 12.5 }}>{tr.name}</strong>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="mini-btn"
-                      title="ทดสอบยิง Trigger ทันที"
-                      onClick={() => void onTestFireTrigger(tr)}
+          <Field label={t('rules.when')}>
+            {(id) => (
+              <select id={id} className="select" value={eventType} onChange={(e) => setEventType(e.target.value as TriggerEventType)}>
+                {TRIGGER_EVENTS.map((ev) => (
+                  <option key={ev.type} value={ev.type}>
+                    {triggerEventName(ev, lang)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+
+          {eventType === 'on_weather_change' ? (
+            <Field label={t('rules.weatherCond')}>
+              {(id) => (
+                <select
+                  id={id}
+                  className="select"
+                  value={weatherCond}
+                  onChange={(e) => setWeatherCond(e.target.value as WeatherPreset | 'any')}
+                >
+                  <option value="any">{t('rules.anyWeather')}</option>
+                  {WEATHER_LIST.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {weatherName(w, lang)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          ) : null}
+
+          {mode === 'visual' ? (
+            <>
+              <Field label={t('rules.then')}>
+                {(id) => (
+                  <select
+                    id={id}
+                    className="select"
+                    value={actionId}
+                    onChange={(e) => {
+                      const next = e.target.value as VisualActionId
+                      setActionId(next)
+                      const p = VISUAL_ACTION_PRESETS.find((x) => x.id === next)
+                      if (p) {
+                        if (p.defaultColor) setColor(p.defaultColor)
+                        if (p.defaultWeather) setTargetWeather(p.defaultWeather)
+                        setCooldownSec(p.defaultCooldown)
+                      }
+                    }}
+                  >
+                    {VISUAL_ACTION_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {visualActionName(p, lang)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+
+              {selectedPreset.needsColor ? (
+                <Swatches label={t('rules.color')} options={colorOptions} value={color} onChange={setColor} />
+              ) : null}
+
+              {selectedPreset.needsWeather ? (
+                <Field label={t('rules.toWeather')}>
+                  {(id) => (
+                    <select
+                      id={id}
+                      className="select"
+                      value={targetWeather}
+                      onChange={(e) => setTargetWeather(e.target.value as WeatherPreset)}
                     >
-                      <Play size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className={`mini-btn ${tr.enabled ? 'active' : ''}`}
-                      title={tr.enabled ? 'ปิดการทำงาน' : 'เปิดการทำงาน'}
-                      onClick={() => void onToggleTrigger(tr.id, tr.enabled ? 0 : 1)}
-                    >
-                      <Power size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-btn danger"
-                      title="ลบกฎนี้"
-                      onClick={() => void onDeleteTrigger(tr.id)}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)' }}>
-                  ⚡ {evLabel} · cooldown {tr.cooldown_sec}s
-                </div>
-                <code className="trigger-item-sql">{tr.sql_action}</code>
+                      {WEATHER_LIST.filter((w) => !w.lockedKey).map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {weatherName(w, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+              ) : null}
+
+              <div className="field">
+                <span className="field__label">{t('rules.preview')}</span>
+                <pre className="code">{compiledVisual.sql_action}</pre>
               </div>
-            )
-          })
-        )}
+            </>
+          ) : (
+            <Field
+              label={t('rules.sqlLabel')}
+              hint={
+                <span className={`row ${sqlCheck.ok ? 'text-ok' : 'text-danger'}`} style={{ gap: '0.35rem' }}>
+                  {sqlCheck.ok ? <CircleCheck size={13} aria-hidden="true" /> : <CircleAlert size={13} aria-hidden="true" />}
+                  {sqlCheck.ok ? t('rules.safe') : sqlCheck.error ?? t('rules.unsafe')}
+                </span>
+              }
+            >
+              {(id) => (
+                <textarea
+                  id={id}
+                  className="textarea textarea--code"
+                  rows={4}
+                  spellCheck={false}
+                  value={customSql}
+                  onChange={(e) => setCustomSql(e.target.value)}
+                />
+              )}
+            </Field>
+          )}
+          {mode === 'sql' ? <span className="field__hint">{t('rules.sqlHint')}</span> : null}
+
+          <div className="row-between" style={{ alignItems: 'flex-end' }}>
+            <Field label={t('rules.cooldown')}>
+              {(id) => (
+                <input
+                  id={id}
+                  className="input num"
+                  type="number"
+                  min={3}
+                  max={300}
+                  value={cooldownSec}
+                  style={{ width: '6rem' }}
+                  onChange={(e) => setCooldownSec(Number(e.target.value) || 5)}
+                />
+              )}
+            </Field>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={saving || !sqlCheck.ok || full}
+              aria-busy={saving}
+              onClick={() => void handleAdd()}
+            >
+              <Plus size={16} aria-hidden="true" /> {full ? t('rules.full') : t('rules.add')}
+            </button>
+          </div>
+
+          {err ? <ErrorNote>{err}</ErrorNote> : null}
+        </div>
+
+        <hr className="divider" />
+
+        <div className="list">
+          {triggers.length === 0 ? (
+            <div className="empty-state">{t('rules.empty')}</div>
+          ) : (
+            triggers.map((tr) => {
+              const ev = TRIGGER_EVENTS.find((e) => e.type === tr.event_type)
+              const evLabel = ev ? triggerEventName(ev, lang) : tr.event_type
+              return (
+                <div key={tr.id} className="box stack-sm" style={{ opacity: tr.enabled ? 1 : 0.7 }}>
+                  <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+                    <div className="grow">
+                      <div style={{ fontWeight: 600, fontSize: 'var(--fs-sm)' }}>
+                        {tr.name} {!tr.enabled ? <span className="chip">{t('rules.off')}</span> : null}
+                      </div>
+                      <div className="field__hint">{t('rules.meta', { event: evLabel, n: tr.cooldown_sec })}</div>
+                    </div>
+                    <div className="row" style={{ gap: '0.25rem', flexWrap: 'nowrap' }}>
+                      <IconButton label={t('rules.test')} icon={Play} size="sm" onClick={() => void onTestFireTrigger(tr)} />
+                      <IconButton
+                        label={tr.enabled ? t('rules.disable') : t('rules.enable')}
+                        icon={tr.enabled ? Power : PowerOff}
+                        size="sm"
+                        pressed={Boolean(tr.enabled)}
+                        onClick={() => void onToggleTrigger(tr.id, tr.enabled ? 0 : 1)}
+                      />
+                      <ConfirmButton
+                        className="icon-btn icon-btn--sm btn--danger"
+                        ariaLabel={t('rules.delete')}
+                        confirmText=""
+                        onConfirm={() => void onDeleteTrigger(tr.id)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </ConfirmButton>
+                    </div>
+                  </div>
+                  <code className="code" style={{ maxHeight: '5rem' }}>
+                    {tr.sql_action}
+                  </code>
+                </div>
+              )
+            })
+          )}
+        </div>
       </div>
     </aside>
   )

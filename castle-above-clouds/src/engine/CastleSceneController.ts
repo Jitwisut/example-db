@@ -46,6 +46,31 @@ import { type TextureBundle, createTextures } from './textures'
 import { WeatherSystem } from './weather'
 import { type PostcardOptions, recordCanvasReel, renderPostcardDataUrl, renderThumbnailDataUrl } from './capture'
 
+export interface SceneLabelText {
+  blitzStats: (buildings: number, decorations: number) => string
+  skyMeta: (altitude: number, elo: number) => string
+}
+
+const svgIcon = (paths: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
+const ICON_CROWN = svgIcon(
+  '<path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/>',
+)
+const EMOTE_ICONS: Record<string, string> = {
+  '✨': svgIcon(
+    '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+  ),
+  '🔥': svgIcon(
+    '<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  ),
+  '🏰': svgIcon(
+    '<path d="M22 20v-9H2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2Z"/><path d="M18 11V4H6v7"/><path d="M15 22v-4a3 3 0 0 0-3-3a3 3 0 0 0-3 3v4"/><path d="M22 11V9"/><path d="M2 11V9"/><path d="M6 4V2"/><path d="M18 4V2"/><path d="M10 4V2"/><path d="M14 4V2"/>',
+  ),
+}
+const ICON_SWORDS = svgIcon(
+  '<polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><line x1="13" x2="19" y1="19" y2="13"/><line x1="16" x2="20" y1="16" y2="20"/><line x1="19" x2="21" y1="21" y2="19"/><polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/><line x1="5" x2="9" y1="14" y2="18"/><line x1="7" x2="4" y1="17" y2="20"/><line x1="3" x2="5" y1="19" y2="21"/>',
+)
+
 interface WindowItem {
   batch: WindowBatch
   index: number
@@ -215,6 +240,11 @@ export class CastleSceneController {
   private tmpColor = new THREE.Color()
   private tmpVec = new THREE.Vector3()
   private disposed = false
+  private reducedMotion = false
+  private labelText: SceneLabelText = {
+    blitzStats: (b, d) => `${b} · ${d}`,
+    skyMeta: (alt, elo) => `${alt} m · ${elo} Elo`,
+  }
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -1354,11 +1384,14 @@ export class CastleSceneController {
     this.clearLabels('blitz:')
     for (const p of players) {
       if (p.id === selfId) continue
-      const emote = p.lastEmote && Date.now() - p.lastEmote.ts < 4000 ? ` ${p.lastEmote.icon}` : ''
+      const emote =
+        p.lastEmote && Date.now() - p.lastEmote.ts < 4000
+          ? ` ${EMOTE_ICONS[p.lastEmote.icon] ?? this.esc(p.lastEmote.icon)}`
+          : ''
       const pid = p.id
       this.setLabel(
         `blitz:${pid}`,
-        `${this.esc(p.name)}${emote}<small>${p.buildingCount} อาคาร · ${p.decorationCount} ตกแต่ง</small>`,
+        `${this.esc(p.name)}${emote}<small>${this.esc(this.labelText.blitzStats(p.buildingCount, p.decorationCount))}</small>`,
         (v) => {
           const pos = this.blitzScene.getPlayerPosition(pid, selfId)
           return v.set(pos.x, pos.y + 8.5, pos.z)
@@ -1416,10 +1449,10 @@ export class CastleSceneController {
     for (const node of nodes.slice(0, 15)) {
       const wid = node.world.id
       const isCrown = node.tier === 'crown'
-      const badge = isCrown ? `👑 #${node.rank}` : `#${node.rank}`
+      const badge = isCrown ? `${ICON_CROWN}${node.rank}` : `#${node.rank}`
       this.setLabel(
         `sky:${wid}`,
-        `${badge} ${this.esc(node.world.title)}<small>${node.skyAltitude} m · ${node.elo} Elo</small>`,
+        `${badge} ${this.esc(node.world.title)}<small>${this.esc(this.labelText.skyMeta(node.skyAltitude, node.elo))}</small>`,
         (v) => {
           const it = this.sharedSky.items.get(wid)
           return it ? v.set(it.group.position.x, it.group.position.y + (isCrown ? 9.5 : 7.0), it.group.position.z) : null
@@ -1469,13 +1502,13 @@ export class CastleSceneController {
 
     this.setLabel(
       'duel:A',
-      `⚔️ ${this.esc(labels.a)}`,
+      `${ICON_SWORDS}${this.esc(labels.a)}`,
       (v) => v.set(-DUEL_OFFSET_X, 11.5, 0),
       'rank',
     )
     this.setLabel(
       'duel:B',
-      `⚔️ ${this.esc(labels.b)}`,
+      `${ICON_SWORDS}${this.esc(labels.b)}`,
       (v) => v.set(DUEL_OFFSET_X, 11.5, 0),
       'rank',
     )
@@ -1484,8 +1517,8 @@ export class CastleSceneController {
   }
 
   updateDuelLabels(labelA: string, labelB: string) {
-    this.setLabel('duel:A', `👑 ${this.esc(labelA)}`, (v) => v.set(-DUEL_OFFSET_X, 11.5, 0), 'rank')
-    this.setLabel('duel:B', `🏰 ${this.esc(labelB)}`, (v) => v.set(DUEL_OFFSET_X, 11.5, 0), 'rank')
+    this.setLabel('duel:A', `A · ${this.esc(labelA)}`, (v) => v.set(-DUEL_OFFSET_X, 11.5, 0), 'rank')
+    this.setLabel('duel:B', `B · ${this.esc(labelB)}`, (v) => v.set(DUEL_OFFSET_X, 11.5, 0), 'rank')
   }
 
   focusDuelSide(side: 'A' | 'B' | 'both', dur = 1.1) {
@@ -1843,6 +1876,8 @@ export class CastleSceneController {
 
   flyTo(pos: THREE.Vector3, target: THREE.Vector3, dur = 2.0) {
     this.controls.autoRotate = false
+    // Reduced motion: keep a very short move so players stay oriented, no long sweeps
+    if (this.reducedMotion) dur = Math.min(dur, 0.25)
     if (dur <= 0) {
       this.camera.position.copy(pos)
       this.controls.target.copy(target)
@@ -1889,6 +1924,17 @@ export class CastleSceneController {
   resetCamera() {
     this.interruptCamera()
     this.flyTo(this.heroPos, this.heroTarget, 1.8)
+  }
+
+  /** Accessibility: stop auto-orbit and shorten camera flights */
+  setReducedMotion(on: boolean) {
+    this.reducedMotion = on
+    if (on) this.controls.autoRotate = false
+  }
+
+  /** Language-aware text used inside scene labels */
+  setLabelText(text: Partial<SceneLabelText>) {
+    this.labelText = { ...this.labelText, ...text }
   }
 
   setAutoOrbit(on: boolean) {
@@ -2106,7 +2152,7 @@ export class CastleSceneController {
       )
       this.controls.target.copy(this.cine.center)
       if (k >= 1) this.cine = { kind: null }
-    } else if (this.orbitEnabled && !this.placingItem && performance.now() - this.lastInputAt > 7500) {
+    } else if (this.orbitEnabled && !this.reducedMotion && !this.placingItem && performance.now() - this.lastInputAt > 7500) {
       this.controls.autoRotate = true
     }
 

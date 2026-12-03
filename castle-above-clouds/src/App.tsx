@@ -1,38 +1,4 @@
-import {
-  Camera,
-  CloudLightning,
-  CloudSnow,
-  Compass,
-  Cpu,
-  Crown,
-  Flame,
-  Globe,
-  History,
-  Lightbulb,
-  Lock,
-  Moon,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  RotateCcw,
-  Share2,
-  Shield,
-  Sparkles,
-  Sun,
-  Sunrise,
-  Sunset,
-  Swords,
-  Trophy,
-  Undo2,
-  User,
-  Volume2,
-  VolumeX,
-  Wand2,
-  Zap,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react'
+import { Camera, Pause, Play, Redo2, ScrollText, Share2, Undo2, WandSparkles, Workflow, X } from 'lucide-react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type AppRoute, navigateTo, parseRoute } from './app/router'
@@ -42,7 +8,7 @@ import { TriggerRuntime } from './domain/triggers'
 import { ProceduralAudioEngine } from './engine/audio'
 import { CastleSceneController, type PlacementCommitPayload } from './engine/CastleSceneController'
 import { type CatalogItem, findCatalogItem } from './engine/catalog'
-import { WEATHER_LIST } from './engine/weather'
+import { WEATHER_LIST, WEATHER_PRESETS } from './engine/weather'
 import { type AuthSession, getRepository, sanitizeSlug } from './services'
 import {
   BLITZ_THEMES,
@@ -88,17 +54,14 @@ import { LivingTriggersDrawer } from './ui/LivingTriggersDrawer'
 import { MagicWandBar } from './ui/MagicWandBar'
 import { AuthShareModal, CaptureModal, ExploreModal, GuestLanternModal, TemplateModal } from './ui/Modals'
 import { AdminPanelModal, ArenaModal, ShopModal } from './ui/Phase2Modals'
+import { IconButton } from './ui/kit'
 import { CrownHorizonPopup, SharedSkyHud } from './ui/SharedSkyHud'
-
-const WEATHER_ICONS: Record<WeatherPreset, React.ReactNode> = {
-  moonlit: <Moon size={13} />,
-  dawn: <Sunrise size={13} />,
-  sunset: <Sunset size={13} />,
-  storm: <CloudLightning size={13} />,
-  aurora: <Sparkles size={13} />,
-  snow: <CloudSnow size={13} />,
-  eclipse: <Sun size={13} color="#ff8547" />,
-}
+import { VisitorBar } from './ui/VisitorBar'
+import { CameraTools, GameMenu, HomeMenu, type NavTarget, type ShellMode, Toast, TopBar } from './ui/Shell'
+import { ECONOMY } from './domain/cosmetics'
+import { blitzThemeTitle, catalogName, challengeTitle, cosmeticName, weatherName } from './i18n/content'
+import { usePrefs } from './i18n/prefs'
+import type { TKey } from './i18n/th'
 
 export function App() {
   const repo = useMemo(() => getRepository(), [])
@@ -206,6 +169,17 @@ export function App() {
   const [exploreLoading, setExploreLoading] = useState(false)
   const [exploreSort, setExploreSort] = useState<'popular' | 'recent'>('popular')
 
+  const { t, lang, reducedMotion } = usePrefs()
+  const tRef = useRef(t)
+  tRef.current = t
+  const colorLabel = (id: string) => {
+    const key = `color.${id}` as TKey
+    const roofKey = `roof.${id}` as TKey
+    const v = t(key)
+    return v === key ? (t(roofKey) === roofKey ? id : t(roofKey)) : v
+  }
+  const [menuOpen, setMenuOpen] = useState(false)
+
   // Toast feedback
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null)
   const notify = useCallback((text: string, err = false) => {
@@ -280,6 +254,18 @@ export function App() {
     }
   }, [])
 
+  // Accessibility & language hooks into the 3D scene
+  useEffect(() => {
+    sceneRef.current?.setReducedMotion(reducedMotion)
+  }, [reducedMotion, ready])
+
+  useEffect(() => {
+    sceneRef.current?.setLabelText({
+      blitzStats: (b, d) => t('blitz.label.stats', { b, d }),
+      skyMeta: (alt, elo) => `${t('common.meters', { n: alt })} · ${t('common.elo', { n: elo })}`,
+    })
+  }, [t, ready])
+
   // Keep ambient audio matched to active weather
   useEffect(() => {
     if (snapshot?.meta.weather) {
@@ -313,7 +299,7 @@ export function App() {
           if (res.ok) {
             setSnapshot(res.snapshot)
             scene.applySnapshot(res.snapshot, { animate: true })
-            setLastSqlTick(`⚡ ${tr.name}: ${sql.replace(/\s+/g, ' ').slice(0, 72)}`)
+            setLastSqlTick(`${tr.name}: ${sql.replace(/\s+/g, ' ').slice(0, 72)}`)
             if (!isVisitorRef.current && !blitzRef.current) {
               repo.saveLocalDraft(res.snapshot, res.actionLog)
             }
@@ -327,7 +313,7 @@ export function App() {
       const fired = outcomes.filter((o) => o.ok)
       if (fired.length > 0) {
         audioRef.current?.playTriggerFire()
-        notify(`⚡ Living Trigger: ${fired.map((f) => f.trigger.name).join(', ')}`)
+        notify(tRef.current('toast.ruleFired', { names: fired.map((f) => f.trigger.name).join(', ') }))
       }
     },
     [notify, repo],
@@ -399,7 +385,7 @@ export function App() {
             pair.entryA.world.snapshot,
             pair.entryB.world.snapshot,
             ch.recommended_weather,
-            { a: 'CONTENDER A', b: 'CONTENDER B' },
+            { a: tRef.current('duel.contenderA'), b: tRef.current('duel.contenderB') },
           )
         }
       } catch (err) {
@@ -418,7 +404,7 @@ export function App() {
       if (!db || !scene) return null
       const res = await db.uiMutation(sql, params, summary)
       if (!res.ok) {
-        notify(res.error ?? 'SQL Error', true)
+        notify(res.error ?? tRef.current('err.sql'), true)
         return null
       }
       setSnapshot(res.snapshot)
@@ -448,18 +434,18 @@ export function App() {
         await commitUiMutation(
           'UPDATE buildings SET island_id = ?, x = ?, z = ?, rot_y = ? WHERE id = ?;',
           [islandId, x, z, rotY, movingEntity.id],
-          `ย้ายอาคาร #${movingEntity.id}`,
+          t('log.moveBuilding', { id: movingEntity.id }),
         )
         audioRef.current?.playPlace()
-        notify('ย้ายตำแหน่งอาคารแล้ว')
+        notify(t('toast.movedBuilding'))
       } else if (movingEntity.table === 'decorations') {
         await commitUiMutation(
           'UPDATE decorations SET island_id = ?, x = ?, z = ?, y_offset = ?, rot_y = ? WHERE id = ?;',
           [islandId, x, z, yOffset, rotY, movingEntity.id],
-          `ย้ายของตกแต่ง #${movingEntity.id}`,
+          t('log.moveDecoration', { id: movingEntity.id }),
         )
         audioRef.current?.playPlace()
-        notify('ย้ายตำแหน่งของตกแต่งแล้ว')
+        notify(t('toast.movedDecoration'))
       }
       setActivePlaceItem(null)
       setIsMoving(false)
@@ -470,26 +456,26 @@ export function App() {
       await commitUiMutation(
         'INSERT INTO buildings (island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?);',
         [islandId, item.label, item.kind, color, x, z, rotY, scale],
-        `วาง ${item.thaiLabel}`,
+        t('log.placeBuilding', { name: catalogName(item, lang) }),
       )
       audioRef.current?.playPlace()
-      notify(`วาง ${item.thaiLabel} บนเกาะแล้ว ✨`)
+      notify(t('toast.placed', { name: catalogName(item, lang) }))
     } else if (item.category === 'decoration') {
       await commitUiMutation(
         'INSERT INTO decorations (island_id, kind, color, x, z, y_offset, rot_y, scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
         [islandId, item.kind, color, x, z, yOffset, rotY, scale],
-        `ตกแต่ง ${item.thaiLabel}`,
+        t('log.placeDecoration', { name: catalogName(item, lang) }),
       )
       audioRef.current?.playPlace()
-      notify(`เพิ่ม ${item.thaiLabel} แล้ว ✨`)
+      notify(t('toast.placed', { name: catalogName(item, lang) }))
     } else if (item.category === 'lantern') {
       await commitUiMutation(
         'INSERT INTO lanterns (building_id, island_id, brightness, active, color, x, z) VALUES (NULL, ?, 0.9, 1, ?, ?, ?);',
         [islandId, color, x, z],
-        `วางเสาตะเกียงสี ${color}`,
+        t('log.placeLantern', { color: colorLabel(color) }),
       )
       audioRef.current?.playLantern()
-      notify(`จุดตะเกียงสี ${color} แล้ว`)
+      notify(t('toast.lanternPlaced'))
     }
   }
 
@@ -651,7 +637,7 @@ export function App() {
             : await repo.getWorldByUsername(route.username)
         if (cancelled) return
         if (!world) {
-          notify('ไม่พบเกาะที่ต้องการเยี่ยมชม — พากลับมาหน้าหลัก', true)
+          notify(tRef.current('toast.visitNotFound'), true)
           navigateTo('/')
           return
         }
@@ -818,7 +804,7 @@ export function App() {
 
   const startTimeLapse = async () => {
     if (actionLog.length === 0) {
-      notify('ยังไม่มีประวัติการสร้างสำหรับเล่น Time-Lapse — ลองวางตึกหรือของแต่งก่อนนะครับ')
+      notify(t('tl.empty'))
       return
     }
     setTimeLapseOpen(true)
@@ -836,7 +822,7 @@ export function App() {
 
   const handleWeatherChange = async (preset: WeatherPreset, lockedKey?: string) => {
     if (lockedKey && !isVisitorMode && !isItemUnlocked(lockedKey, unlockedItems)) {
-      notify('ปลดล็อกสภาพอากาศสุริยุปราคาได้ในร้าน Stardust ✨')
+      notify(t('toast.weatherLocked'))
       setShopOpen(true)
       return
     }
@@ -850,7 +836,7 @@ export function App() {
     const res = await commitUiMutation(
       "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', ?);",
       [preset],
-      `เปลี่ยนอากาศเป็น ${preset}`,
+      t('log.weather', { name: weatherName(WEATHER_PRESETS[preset] ?? WEATHER_PRESETS.moonlit, lang) }),
     )
     if (res?.ok) {
       void fireLivingTriggers('on_weather_change', { weather: preset }, { snapshotOverride: res.snapshot })
@@ -863,7 +849,7 @@ export function App() {
     await commitUiMutation(
       "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('title', ?);",
       [clean],
-      `ตั้งชื่อเกาะ: ${clean}`,
+      t('log.title', { name: clean }),
     )
   }
 
@@ -884,15 +870,15 @@ export function App() {
     }
     if (item.category === 'weather') {
       handleWeatherChange(item.kind as WeatherPreset)
-      notify(`เปิดสภาพอากาศ ${item.thaiLabel} แล้ว!`)
+      notify(t('toast.weatherSet', { name: cosmeticName(item, lang) }))
     } else if (item.category === 'decoration') {
       const cat = findCatalogItem('decoration', item.kind)
       if (cat) {
         setTimeout(() => handleSelectCatalogItem(cat), 120)
-        notify(`เลือกวาง ${item.thaiLabel} บนเกาะได้เลย!`)
+        notify(t('toast.equipDecoration', { name: cosmeticName(item, lang) }))
       }
     } else if (item.category === 'roof') {
-      notify(`ปลดล็อก ${item.thaiLabel} แล้ว — คลิกที่อาคารเพื่อเปลี่ยนสีหลังคาได้เลย!`)
+      notify(t('toast.equipRoof', { name: cosmeticName(item, lang) }))
     }
   }
 
@@ -940,14 +926,14 @@ export function App() {
       summary: spell.summary,
     })
     if (!res.ok) {
-      notify(res.run.error ?? 'ร่ายคาถาไม่สำเร็จ', true)
+      notify(res.run.error ?? t('toast.spellFailed'), true)
       return
     }
     setSnapshot(res.snapshot)
     setActionLog(res.actionLog)
     setCanUndo(res.canUndo)
     setCanRedo(res.canRedo)
-    setLastSqlTick(`🪄 ${spell.summary}`)
+    setLastSqlTick(spell.summary)
     scene.applySnapshot(res.snapshot, { animate: true })
     audioRef.current?.playSpellCast()
     if (blitzRef.current) {
@@ -955,7 +941,7 @@ export function App() {
     } else if (isBuilderMode) {
       repo.saveLocalDraft(res.snapshot, res.actionLog)
     }
-    notify(`🪄 ${spell.explanation} (${spell.statementsCount} คำสั่ง SQL)`)
+    notify(t('toast.spellCast', { text: spell.explanation, n: spell.statementsCount }))
   }
 
   const handleRunSql = async (sql: string) => {
@@ -979,7 +965,7 @@ export function App() {
 
       if (!res.ok) {
         setSqlErr(true)
-        setSqlStatus(`SQL ERROR · ${res.run.error}`)
+        setSqlStatus(t('sql.error', { msg: res.run.error ?? '' }))
         setLastSqlResult(null)
         return
       }
@@ -987,11 +973,11 @@ export function App() {
       setLastSqlResult(main)
       const changes = res.run.results.reduce((acc, r) => acc + (r.changes ?? 0), 0)
       if (plan.kind === 'mutation' || changes > 0) {
-        setSqlStatus(`OK · เปลี่ยนข้อมูล ${changes} แถว · ${res.run.ms.toFixed(1)} ms`)
+        setSqlStatus(t('sql.changed', { n: changes, ms: res.run.ms.toFixed(1) }))
         setLastSqlTick(sql.trim().replace(/\s+/g, ' '))
       } else {
         scene.visualizeSqlPlan(plan, main?.rows ?? [], res.companion)
-        setSqlStatus(`OK · ${main?.rows.length ?? 0} แถว · ${res.run.ms.toFixed(1)} ms`)
+        setSqlStatus(t('sql.rows', { n: main?.rows.length ?? 0, ms: res.run.ms.toFixed(1) }))
       }
     } catch (err) {
       setSqlErr(true)
@@ -1016,7 +1002,7 @@ export function App() {
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
     if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
     else repo.saveLocalDraft(res.snapshot, res.actionLog)
-    if (res.undone) notify(`ย้อนกลับ: ${res.undone}`)
+    if (res.undone) notify(t('toast.undone', { what: res.undone }))
   }
 
   const handleRedo = async () => {
@@ -1029,7 +1015,7 @@ export function App() {
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
     if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
     else repo.saveLocalDraft(res.snapshot, res.actionLog)
-    if (res.redone) notify(`ทำซ้ำ: ${res.redone}`)
+    if (res.redone) notify(t('toast.redone', { what: res.redone }))
   }
 
   const handlePickTemplate = async (templateId: TemplateId) => {
@@ -1048,7 +1034,7 @@ export function App() {
     scene.applySnapshot(opened.snapshot, { animate: true })
     scene.resetCamera()
     repo.saveLocalDraft(opened.snapshot, opened.actionLog)
-    notify('โหลดเกาะเริ่มต้นใหม่เรียบร้อย')
+    notify(t('toast.newWorld'))
   }
 
   const handleExportSql = () => {
@@ -1061,7 +1047,7 @@ export function App() {
     a.download = `${sanitizeSlug(snapshot.meta.title) || 'castle'}.sql`
     a.click()
     URL.revokeObjectURL(url)
-    notify('ดาวน์โหลดสคริปต์ .sql Scroll แล้ว')
+    notify(t('toast.exportSql'))
   }
 
   const handleExportDb = async () => {
@@ -1076,213 +1062,91 @@ export function App() {
     a.download = `${sanitizeSlug(snapshot.meta.title) || 'castle'}.db`
     a.click()
     URL.revokeObjectURL(url)
-    notify('ดาวน์โหลดไฟล์ SQLite .db แล้ว')
+    notify(t('toast.exportDb'))
   }
+
+  const shellMode: ShellMode = isHomeHero
+    ? 'home'
+    : isVisitorMode
+      ? 'visit'
+      : isSkyMode
+        ? 'sky'
+        : isDuelMode
+          ? 'duel'
+          : isBlitzMode
+            ? 'blitz'
+            : 'build'
+
+  const handleNavigate = (target: NavTarget) => {
+    if (target === 'arena') {
+      setArenaOpen(true)
+      return
+    }
+    setArenaOpen(false)
+    navigateTo(`/${target}`)
+  }
+
+  const toggleMute = () => {
+    const nextMuted = audioRef.current?.toggleMuted() ?? !audioMuted
+    setAudioMuted(nextMuted)
+    notify(nextMuted ? t('toast.soundOff') : t('toast.soundOn'))
+  }
+
+  const dockTools = (
+    <>
+      <IconButton label={t('tool.undo')} icon={Undo2} disabled={!canUndo} onClick={handleUndo} ghost />
+      <IconButton label={t('tool.redo')} icon={Redo2} disabled={!canRedo} onClick={handleRedo} ghost />
+      <span className="sep" aria-hidden="true" />
+      <IconButton label={t('tool.wand')} icon={WandSparkles} pressed={wandOpen} onClick={() => setWandOpen((v) => !v)} ghost />
+      {isBuilderMode ? (
+        <>
+          <IconButton
+            label={t('tool.triggers')}
+            icon={Workflow}
+            pressed={triggersOpen}
+            badge={snapshot?.triggers?.length || null}
+            onClick={() => setTriggersOpen((v) => !v)}
+            ghost
+          />
+          <IconButton label={t('tool.rune')} icon={ScrollText} pressed={runeOpen} onClick={() => setRuneOpen((v) => !v)} ghost />
+          <span className="sep" aria-hidden="true" />
+          <IconButton label={t('tool.photo')} icon={Camera} onClick={() => setCaptureModalOpen(true)} ghost />
+          <button type="button" className="btn btn--primary btn--sm" aria-label={t('tool.share')} onClick={() => setAuthModalOpen(true)}>
+            <Share2 size={15} aria-hidden="true" />
+            <span>{t('tool.share')}</span>
+          </button>
+        </>
+      ) : null}
+    </>
+  )
 
   return (
     <>
-      <canvas ref={canvasRef} className="scene-canvas" aria-label="Castle Above Clouds 3D World" />
-      <div ref={labelsRef} className="label-layer" />
+      <canvas ref={canvasRef} className="scene-canvas" aria-label={t('brand.name')} />
+      <div ref={labelsRef} className="label-layer" aria-hidden="true" />
 
-      {/* Top Navigation & Weather Bar */}
-      <header className="top-bar">
-        <div className="top-group">
-          <div className="brand-pill glass">
-            <button
-              style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left' }}
-              onClick={() => navigateTo('/')}
-            >
-              <div className="brand-mark">CASTLE ABOVE CLOUDS</div>
-            </button>
-            {snapshot && (isBuilderMode || isVisitorMode) && (
-              isVisitorMode ? (
-                <span style={{ fontFamily: 'var(--serif)', fontSize: 16, fontWeight: 500 }}>
-                  {snapshot.meta.title}
-                </span>
-              ) : (
-                <input
-                  className="title-input"
-                  defaultValue={snapshot.meta.title}
-                  key={`title-${snapshot.meta.title}`}
-                  onBlur={(e) => handleTitleCommit(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                  }}
-                  aria-label="Castle title"
-                />
-              )
-            )}
-            {repo.mode === 'local' && !isHomeHero && <span className="mode-badge">LOCAL</span>}
-          </div>
+      <TopBar
+        mode={shellMode}
+        arenaOpen={arenaOpen}
+        title={snapshot && (isBuilderMode || isVisitorMode) ? snapshot.meta.title : null}
+        titleEditable={isBuilderMode}
+        onTitleCommit={handleTitleCommit}
+        weather={snapshot && (isBuilderMode || isVisitorMode) ? snapshot.meta.weather : null}
+        weatherList={WEATHER_LIST}
+        isWeatherLocked={(w) => Boolean(w.lockedKey && !isVisitorMode && !isItemUnlocked(w.lockedKey, unlockedItems))}
+        onWeatherChange={(w) => void handleWeatherChange(w.id, w.lockedKey)}
+        username={session?.profile.username ?? null}
+        stardust={session ? session.profile.stardust : null}
+        onNavigate={handleNavigate}
+        onHome={() => navigateTo('/')}
+        onOpenShop={() => setShopOpen(true)}
+        onOpenAccount={() => setAuthModalOpen(true)}
+        onOpenMenu={() => setMenuOpen(true)}
+      />
 
-          {(isBuilderMode || isVisitorMode) && snapshot && (
-            <div className="weather-bar glass" role="group" aria-label="Weather presets">
-              {WEATHER_LIST.map((w) => {
-                const locked = Boolean(w.lockedKey && !isVisitorMode && !isItemUnlocked(w.lockedKey, unlockedItems))
-                return (
-                  <button
-                    key={w.id}
-                    className={`weather-btn ${snapshot.meta.weather === w.id ? 'active' : ''}`}
-                    style={locked ? { opacity: 0.65 } : undefined}
-                    title={locked ? `${w.thaiLabel} (ปลดล็อกในร้าน Stardust)` : w.thaiLabel}
-                    onClick={() => handleWeatherChange(w.id, w.lockedKey)}
-                  >
-                    {locked ? <Lock size={11} color="#ffd878" /> : WEATHER_ICONS[w.id]}
-                    <span>{w.thaiLabel}</span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
+      {isHomeHero && <HomeMenu onNavigate={handleNavigate} />}
 
-        <div className="top-group">
-          {/* Phase 2 + 3 Core Navigation */}
-          <button
-            className={`pill-btn ${isSkyMode ? 'primary' : ''}`}
-            onClick={() => navigateTo('/sky')}
-            title="ทะเลเมฆรวม 3D (Altitude = Ranking + Sky Bridges & Guilds)"
-          >
-            <Globe size={14} /> ทะเลเมฆรวม
-          </button>
-
-          <button
-            className={`pill-btn ${isBlitzMode ? 'primary' : ''}`}
-            onClick={() => navigateTo('/blitz')}
-            title="10-Minute Sky Blitz แข่งสร้างปราสาทสดเรียลไทม์"
-          >
-            <Zap size={14} color={isBlitzMode ? undefined : '#7be8ff'} /> Sky Blitz
-          </button>
-
-          <button
-            className={`pill-btn ${arenaOpen ? 'primary' : ''}`}
-            onClick={() => setArenaOpen(true)}
-            title="แข่งสร้างเกาะประจำสัปดาห์"
-          >
-            <Trophy size={14} /> แข่งสัปดาห์นี้
-          </button>
-
-          <button
-            className={`pill-btn ${isDuelMode ? 'primary' : ''}`}
-            onClick={() => navigateTo('/duel')}
-            title="โหวตสุ่มดวล 1v1 รับ Stardust"
-          >
-            <Swords size={14} /> โหวต 1v1
-          </button>
-
-          <button
-            className="pill-btn stardust-pill"
-            onClick={() => setShopOpen(true)}
-            title="ร้านปลดล็อกของแต่ง Legendary ด้วย Stardust"
-          >
-            ✨ {session ? session.profile.stardust : 'Shop'}
-          </button>
-
-          <button
-            className="pill-btn icon-only"
-            onClick={() => {
-              const nextMuted = audioRef.current?.toggleMuted() ?? !audioMuted
-              setAudioMuted(nextMuted)
-              notify(nextMuted ? 'ปิดเสียงบรรยากาศแล้ว 🔇' : 'เปิดเสียงบรรยากาศและเอฟเฟกต์แล้ว 🔊')
-            }}
-            title={audioMuted ? 'เปิดเสียงบรรยากาศ & เอฟเฟกต์' : 'ปิดเสียงบรรยากาศ & เอฟเฟกต์'}
-          >
-            {audioMuted ? <VolumeX size={14} /> : <Volume2 size={14} color="#7be8ff" />}
-          </button>
-
-          {isBuilderMode && (
-            <>
-              <button className="pill-btn icon-only" disabled={!canUndo} onClick={handleUndo} title="ย้อนกลับ (Undo)">
-                <Undo2 size={14} />
-              </button>
-              <button className="pill-btn icon-only" disabled={!canRedo} onClick={handleRedo} title="ทำซ้ำ (Redo)">
-                <Redo2 size={14} />
-              </button>
-              <button
-                className={`pill-btn wand ${wandOpen ? 'active' : ''}`}
-                onClick={() => setWandOpen((v) => !v)}
-                title="AI-to-SQL Magic Wand เสกปราสาทด้วยภาษาไทย/อังกฤษ"
-              >
-                <Wand2 size={14} /> Magic Wand
-              </button>
-              <button
-                className={`pill-btn ${triggersOpen ? 'primary' : ''}`}
-                onClick={() => setTriggersOpen((v) => !v)}
-                title="Living Triggers กฎเวทมนตร์อัตโนมัติของปราสาท"
-              >
-                <Cpu size={14} /> Triggers ({snapshot?.triggers?.length ?? 0})
-              </button>
-              <button
-                className={`pill-btn rune ${runeOpen ? 'active' : ''}`}
-                onClick={() => setRuneOpen((v) => !v)}
-                title="เปิดโหมด SQL ลับ (⌘K)"
-              >
-                <Sparkles size={14} /> Rune SQL
-              </button>
-              <button className="pill-btn icon-only" onClick={() => setTemplateOpen(true)} title="เลือกเกาะเริ่มต้นใหม่">
-                <Plus size={14} />
-              </button>
-            </>
-          )}
-
-          {(isBuilderMode || isVisitorMode) && (
-            <button className="pill-btn icon-only" onClick={() => setCaptureModalOpen(true)} title="ถ่ายโปสการ์ด & อัดคลิป">
-              <Camera size={14} />
-            </button>
-          )}
-
-          {isBuilderMode && (
-            <button className="pill-btn primary" onClick={() => setAuthModalOpen(true)}>
-              <Share2 size={14} /> Save & Share
-            </button>
-          )}
-
-          {(session?.profile.is_admin || repo.mode === 'local') && (
-            <button
-              className="pill-btn icon-only"
-              onClick={() => setAdminOpen(true)}
-              title="Admin Panel จัดการรอบแข่งขัน"
-            >
-              <Shield size={14} color={session?.profile.is_admin ? '#8de6be' : undefined} />
-            </button>
-          )}
-
-          <button className="pill-btn" onClick={() => setAuthModalOpen(true)}>
-            <User size={14} /> {session ? `@${session.profile.username}` : 'Sign In'}
-          </button>
-        </div>
-      </header>
-
-      {/* Landing Hero Overlay on '/' */}
-      {isHomeHero && (
-        <section className="hero-overlay">
-          <div className="hero-kicker">SHARED SKY · FLOATING CASTLE ARENA</div>
-          <h1>
-            Above the clouds,
-            <em>build your kingdom.</em>
-          </h1>
-          <p>
-            สร้างปราสาทลอยฟ้า 3D บนทะเลเมฆเดียวกันกับผู้เล่นอื่น แข่งประกวดประจำสัปดาห์ โหวตดวล 1v1
-            ดันความสูงเกาะสู่ <strong>Crown Sky Top 10</strong> และปลดล็อกมังกร ประภาคาร สุริยุปราคาด้วย Stardust!
-          </p>
-          <div className="hero-actions">
-            <button className="hero-btn primary" onClick={() => navigateTo('/build')}>
-              <Sparkles size={16} /> เริ่มสร้างปราสาทเลย
-            </button>
-            <button className="hero-btn" onClick={() => navigateTo('/blitz')}>
-              <Zap size={16} /> แข่งสด Sky Blitz
-            </button>
-            <button className="hero-btn" onClick={() => navigateTo('/sky')}>
-              <Globe size={16} /> ทะเลเมฆรวม 3D
-            </button>
-            <button className="hero-btn" onClick={() => navigateTo('/duel')}>
-              <Swords size={16} /> โหวต 1v1
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Phase 2 + 3: Shared Sky HUD (/sky) */}
+      {/* Shared Sky (/sky) */}
       {isSkyMode && (
         <SharedSkyHud
           nodes={skyNodes}
@@ -1306,7 +1170,7 @@ export function App() {
         />
       )}
 
-      {/* Phase 3: 10-Minute Sky Blitz Overlay (/blitz) */}
+      {/* Sky Blitz (/blitz) */}
       {isBlitzMode && blitzState && (
         <BlitzOverlay
           state={blitzState}
@@ -1323,7 +1187,7 @@ export function App() {
           onStartMatch={() => {
             blitzRef.current?.startMatch()
             audioRef.current?.playFanfare()
-            notify(`⚡ เริ่ม Sky Blitz! โจทย์: ${blitzState.theme.thaiTitle}`)
+            notify(t('toast.blitzStart', { theme: blitzThemeTitle(blitzState.theme, lang) }))
           }}
           onFinishBuildingNow={() => blitzRef.current?.finishBuildingNow()}
           onAdvanceTour={() => blitzRef.current?.advanceTourStep()}
@@ -1331,14 +1195,13 @@ export function App() {
             const ok = blitzRef.current?.castVote(targetId, stars)
             if (ok) {
               audioRef.current?.playLantern()
-              notify(`โหวตให้ ${stars} ⭐ แล้ว!`)
+              notify(t('toast.voted', { n: stars }))
             }
           }}
           onSendEmote={(icon) => {
             blitzRef.current?.sendEmote(icon)
             audioRef.current?.playTriggerFire()
           }}
-          onOpenMagicWand={() => setWandOpen((v) => !v)}
           onSaveCastle={async () => {
             if (!snapshot) return
             repo.saveLocalDraft(snapshot, actionLog)
@@ -1354,14 +1217,14 @@ export function App() {
                 isPublic: true,
               })
             }
-            notify('บันทึกปราสาทจาก Sky Blitz เรียบร้อย! 🏰')
+            notify(t('toast.blitzSaved'))
           }}
           onPlayAgain={() => setBlitzRunNonce((n) => n + 1)}
           onLeaveBlitz={() => navigateTo('/build')}
         />
       )}
 
-      {/* Phase 2: Blind 1v1 Cloud Duel Overlay (/duel) */}
+      {/* Blind duel (/duel) */}
       {isDuelMode && (
         <CloudDuelOverlay
           matchup={duelMatchup}
@@ -1402,7 +1265,7 @@ export function App() {
         />
       )}
 
-      {/* Crown Horizon Popup when clicking a distant #1-#3 Champion inside /build */}
+      {/* Distant crown champion clicked on the horizon while building */}
       {isBuilderMode && selectedSkyNode && (
         <CrownHorizonPopup
           node={selectedSkyNode}
@@ -1412,51 +1275,29 @@ export function App() {
         />
       )}
 
-      {/* Right Floating Camera & Time-Lapse Tools */}
       {(isBuilderMode || isVisitorMode) && (
-        <div className="right-tools">
-          <button
-            className={`tool-circle ${timeLapseOpen ? 'active' : ''}`}
-            onClick={() => (timeLapseOpen ? exitTimeLapse() : startTimeLapse())}
-            title="เล่น SQL Time-Lapse การสร้างเกาะ"
-          >
-            <History size={16} />
-          </button>
-          <button className="tool-circle" onClick={() => sceneRef.current?.zoom(0.75)} title="ซูมเข้า">
-            <ZoomIn size={16} />
-          </button>
-          <button className="tool-circle" onClick={() => sceneRef.current?.zoom(1.32)} title="ซูมออก">
-            <ZoomOut size={16} />
-          </button>
-          <button className="tool-circle" onClick={() => sceneRef.current?.resetCamera()} title="รีเซ็ตมุมกล้อง">
-            <RotateCcw size={16} />
-          </button>
-          <button
-            className={`tool-circle ${autoOrbit ? 'active' : ''}`}
-            onClick={() => {
-              const next = !autoOrbit
-              setAutoOrbit(next)
-              sceneRef.current?.setAutoOrbit(next)
-            }}
-            title="เปิด/ปิด หมุนกล้องอัตโนมัติ"
-          >
-            <Crown size={16} />
-          </button>
-          <button
-            className={`tool-circle ${lampTags ? 'active' : ''}`}
-            onClick={() => {
-              const next = !lampTags
-              setLampTags(next)
-              sceneRef.current?.setLampTags(next)
-            }}
-            title="แสดงป้าย ID ตะเกียง"
-          >
-            <Lightbulb size={16} />
-          </button>
-        </div>
+        <CameraTools
+          showTimeLapse={isBuilderMode}
+          timeLapseOpen={timeLapseOpen}
+          autoOrbit={autoOrbit}
+          lampTags={lampTags}
+          onTimeLapse={() => (timeLapseOpen ? exitTimeLapse() : startTimeLapse())}
+          onZoomIn={() => sceneRef.current?.zoom(0.75)}
+          onZoomOut={() => sceneRef.current?.zoom(1.32)}
+          onReset={() => sceneRef.current?.resetCamera()}
+          onToggleOrbit={() => {
+            const next = !autoOrbit
+            setAutoOrbit(next)
+            sceneRef.current?.setAutoOrbit(next)
+          }}
+          onToggleTags={() => {
+            const next = !lampTags
+            setLampTags(next)
+            sceneRef.current?.setLampTags(next)
+          }}
+        />
       )}
 
-      {/* Phase 3: AI-to-SQL Magic Wand Bar */}
       <MagicWandBar
         open={wandOpen && canEditIsland}
         snapshot={snapshot}
@@ -1469,7 +1310,6 @@ export function App() {
         }}
       />
 
-      {/* Phase 3: Living Triggers Drawer */}
       <LivingTriggersDrawer
         open={triggersOpen && isBuilderMode}
         triggers={snapshot?.triggers ?? []}
@@ -1478,29 +1318,28 @@ export function App() {
           await commitUiMutation(
             'INSERT INTO world_triggers (name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (?, ?, ?, ?, 1, ?);',
             [input.name, input.event_type, input.condition_json, input.sql_action, input.cooldown_sec],
-            `เพิ่ม Living Trigger: ${input.name}`,
+            t('log.addRule', { name: input.name }),
           )
           audioRef.current?.playTriggerFire()
-          notify(`เพิ่ม Living Trigger "${input.name}" แล้ว ⚡`)
+          notify(t('toast.ruleAdded', { name: input.name }))
         }}
         onToggleTrigger={async (id, enabled) => {
           await commitUiMutation(
             'UPDATE world_triggers SET enabled = ? WHERE id = ?;',
             [enabled, id],
-            enabled ? `เปิด Trigger #${id}` : `ปิด Trigger #${id}`,
+            enabled ? t('log.ruleOn', { id }) : t('log.ruleOff', { id }),
           )
         }}
         onDeleteTrigger={async (id) => {
-          await commitUiMutation('DELETE FROM world_triggers WHERE id = ?;', [id], `ลบ Trigger #${id}`)
+          await commitUiMutation('DELETE FROM world_triggers WHERE id = ?;', [id], t('log.ruleDelete', { id }))
           audioRef.current?.playDelete()
-          notify('ลบ Living Trigger แล้ว')
+          notify(t('toast.ruleRemoved'))
         }}
         onTestFireTrigger={async (tr) => {
           await fireLivingTriggers(tr.event_type, {}, { singleTrigger: tr, ignoreCooldown: true })
         }}
       />
 
-      {/* Secret Architect Rune (SQL) Drawer */}
       <ArchitectRuneDrawer
         open={runeOpen && isBuilderMode}
         tickerEnabled={tickerEnabled}
@@ -1519,24 +1358,28 @@ export function App() {
         onClearViz={() => sceneRef.current?.clearSqlViz()}
       />
 
-      {/* Live SQL Ticker */}
-      {isBuilderMode && !runeOpen && tickerEnabled && lastSqlTick && (
-        <div className="sql-ticker glass" title={lastSqlTick}>
-          SQL ▸ {lastSqlTick}
+      {isBuilderMode && !runeOpen && tickerEnabled && lastSqlTick && !timeLapseOpen && (
+        <div className="sql-ticker" title={lastSqlTick}>
+          <span className="sql-ticker__label">{t('ticker.label')}</span>
+          <span className="sql-ticker__text">{lastSqlTick}</span>
         </div>
       )}
 
-      {/* Time-Lapse Replay Bar */}
       {timeLapseOpen && (
-        <div className="timelapse-bar glass-strong">
-          <button className="mini-btn" onClick={() => setTimeLapsePlaying((p) => !p)}>
-            {timeLapsePlaying ? <Pause size={13} /> : <Play size={13} />}
-          </button>
+        <div className="timelapse panel" role="region" aria-label={t('cam.timelapse')}>
+          <IconButton
+            label={timeLapsePlaying ? t('tl.pause') : t('tl.play')}
+            icon={timeLapsePlaying ? Pause : Play}
+            onClick={() => setTimeLapsePlaying((p) => !p)}
+          />
           <input
             type="range"
+            className="range grow"
             min={0}
             max={actionLog.length}
             value={timeLapseStep}
+            aria-label={t('tl.slider')}
+            aria-valuetext={`${timeLapseStep}/${actionLog.length}`}
             onChange={async (e) => {
               const step = Number(e.target.value)
               setTimeLapsePlaying(false)
@@ -1544,24 +1387,22 @@ export function App() {
               const res = await dbRef.current?.replay(step)
               if (res?.ok) sceneRef.current?.applySnapshot(res.snapshot, { animate: false })
             }}
-            style={{ flex: 1 }}
           />
-          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--warm)', whiteSpace: 'nowrap' }}>
+          <span className="num muted">
             {timeLapseStep}/{actionLog.length}
           </span>
           <button
-            className="mini-btn"
+            type="button"
+            className="btn btn--sm"
+            aria-label={t('tl.speed', { n: timeLapseSpeed })}
             onClick={() => setTimeLapseSpeed((s) => (s === 1 ? 2 : s === 2 ? 5 : 1))}
           >
-            {timeLapseSpeed}x
+            <span className="num">{timeLapseSpeed}×</span>
           </button>
-          <button className="mini-btn danger" onClick={exitTimeLapse}>
-            ปิด
-          </button>
+          <IconButton label={t('tl.close')} icon={X} ghost onClick={exitTimeLapse} />
         </div>
       )}
 
-      {/* Object / Guest Lantern Inspector */}
       {(canEditIsland || isVisitorMode) && (
         <InspectorPopover
           selection={selection}
@@ -1585,7 +1426,7 @@ export function App() {
                 await commitUiMutation(
                   'UPDATE buildings SET rot_y = ? WHERE id = ?;',
                   [+((b.rot_y + delta) % (Math.PI * 2)).toFixed(3), b.id],
-                  `หมุนอาคาร ${b.name}`,
+                  t('log.rotateBuilding', { name: b.name }),
                 )
               }
             } else if (sel.table === 'decorations') {
@@ -1594,60 +1435,64 @@ export function App() {
                 await commitUiMutation(
                   'UPDATE decorations SET rot_y = ? WHERE id = ?;',
                   [+((d.rot_y + delta) % (Math.PI * 2)).toFixed(3), d.id],
-                  `หมุนของตกแต่ง #${d.id}`,
+                  t('log.rotateDecoration', { id: d.id }),
                 )
               }
             }
           }}
           onChangeBuildingRoof={(id, color) =>
-            commitUiMutation('UPDATE buildings SET roof_color = ? WHERE id = ?;', [color, id], `เปลี่ยนสีหลังคาเป็น ${color}`)
+            commitUiMutation('UPDATE buildings SET roof_color = ? WHERE id = ?;', [color, id], t('log.roof', { color: colorLabel(color) }))
           }
           onToggleBuildingOccupied={(id, occ) =>
-            commitUiMutation('UPDATE buildings SET occupied = ? WHERE id = ?;', [occ, id], occ ? 'เปิดไฟอาคาร' : 'ปิดไฟอาคาร')
+            commitUiMutation('UPDATE buildings SET occupied = ? WHERE id = ?;', [occ, id], occ ? t('log.windowsOn') : t('log.windowsOff'))
           }
           onRenameBuilding={(id, name) =>
-            commitUiMutation('UPDATE buildings SET name = ? WHERE id = ?;', [name, id], `เปลี่ยนชื่ออาคารเป็น ${name}`)
+            commitUiMutation('UPDATE buildings SET name = ? WHERE id = ?;', [name, id], t('log.renameBuilding', { name }))
           }
           onAddResident={(buildingId, name, occupation) =>
             commitUiMutation(
               'INSERT INTO residents (building_id, name, occupation, age) VALUES (?, ?, ?, ?);',
               [buildingId, name, occupation || 'villager', 28],
-              `เพิ่มชาวเมือง ${name}`,
+              t('log.addResident', { name }),
             )
           }
           onAddBuildingLantern={(buildingId, color) =>
             commitUiMutation(
               'INSERT INTO lanterns (building_id, island_id, brightness, active, color) VALUES (?, NULL, 0.85, 1, ?);',
               [buildingId, color],
-              `แขวนตะเกียงบนอาคาร #${buildingId}`,
+              t('log.hangLantern', { id: buildingId }),
             )
           }
           onChangeDecorationColor={(id, color) =>
-            commitUiMutation('UPDATE decorations SET color = ? WHERE id = ?;', [color, id], `เปลี่ยนสีของตกแต่งเป็น ${color}`)
+            commitUiMutation('UPDATE decorations SET color = ? WHERE id = ?;', [color, id], t('log.decorationColor', { color: colorLabel(color) }))
           }
           onChangeDecorationScale={(id, scale) =>
-            commitUiMutation('UPDATE decorations SET scale = ? WHERE id = ?;', [scale, id], `ปรับขนาดของตกแต่ง #${id}`)
+            commitUiMutation('UPDATE decorations SET scale = ? WHERE id = ?;', [scale, id], t('log.decorationScale', { id }))
           }
           onUpdateLantern={(id, patch) => {
             if (patch.color !== undefined) {
-              commitUiMutation('UPDATE lanterns SET color = ? WHERE id = ?;', [patch.color, id], `เปลี่ยนสีไฟตะเกียงเป็น ${patch.color}`)
+              commitUiMutation('UPDATE lanterns SET color = ? WHERE id = ?;', [patch.color, id], t('log.lanternColor', { color: colorLabel(patch.color) }))
             } else if (patch.brightness !== undefined) {
-              commitUiMutation('UPDATE lanterns SET brightness = ? WHERE id = ?;', [patch.brightness, id], `ปรับความสว่างตะเกียง`)
+              commitUiMutation('UPDATE lanterns SET brightness = ? WHERE id = ?;', [patch.brightness, id], t('log.lanternBrightness'))
             } else if (patch.active !== undefined) {
-              commitUiMutation('UPDATE lanterns SET active = ? WHERE id = ?;', [patch.active, id], patch.active ? 'เปิดตะเกียง' : 'ปิดตะเกียง')
+              commitUiMutation('UPDATE lanterns SET active = ? WHERE id = ?;', [patch.active, id], patch.active ? t('log.lanternOn') : t('log.lanternOff'))
             }
           }}
           onUpdateIsland={(id, patch) => {
             if (patch.name !== undefined) {
-              commitUiMutation('UPDATE islands SET name = ? WHERE id = ?;', [patch.name, id], `เปลี่ยนชื่อเกาะเป็น ${patch.name}`)
+              commitUiMutation('UPDATE islands SET name = ? WHERE id = ?;', [patch.name, id], t('log.islandName', { name: patch.name }))
             } else if (patch.altitude !== undefined) {
-              commitUiMutation('UPDATE islands SET altitude = ? WHERE id = ?;', [patch.altitude, id], `ปรับความสูงเกาะ ${patch.altitude}m`)
+              commitUiMutation('UPDATE islands SET altitude = ? WHERE id = ?;', [patch.altitude, id], t('log.islandAltitude', { n: patch.altitude }))
             } else if (patch.radius !== undefined) {
-              commitUiMutation('UPDATE islands SET radius = ? WHERE id = ?;', [patch.radius, id], `ปรับขนาดเกาะ`)
+              commitUiMutation('UPDATE islands SET radius = ? WHERE id = ?;', [patch.radius, id], t('log.islandSize'))
             }
           }}
           onDeleteEntity={async (sel) => {
-            await commitUiMutation(`DELETE FROM ${sel.table} WHERE id = ?;`, [sel.id], `ลบ ${sel.table} #${sel.id}`)
+            await commitUiMutation(
+              `DELETE FROM ${sel.table} WHERE id = ?;`,
+              [sel.id],
+              t('log.delete', { what: t(`log.what.${sel.table}` as TKey), id: sel.id }),
+            )
             audioRef.current?.playDelete()
             setSelection(null)
             sceneRef.current?.setSelection(null)
@@ -1659,12 +1504,11 @@ export function App() {
             setGuestLanterns(next)
             setSelectedGuestLantern(null)
             sceneRef.current?.syncGuestLanterns(next, false)
-            notify('ลบโคมเยี่ยมเยียนแล้ว')
+            notify(t('toast.guestRemoved'))
           }}
         />
       )}
 
-      {/* Bottom Build Dock */}
       {canEditIsland && (
         <BuildDock
           stats={stats}
@@ -1674,6 +1518,7 @@ export function App() {
           isMoving={isMoving}
           unlockedItems={unlockedItems}
           challengeMode={challengeBuildMode}
+          tools={dockTools}
           onSelectItem={handleSelectCatalogItem}
           onChangeColor={(c) => {
             setPlaceColor(c)
@@ -1690,13 +1535,14 @@ export function App() {
           onOpenArena={() => setArenaOpen(true)}
           onAddIsland={async () => {
             const idx = (snapshot?.islands.length ?? 0) + 1
+            const name = `Sky Isle ${idx}`
             const res = await commitUiMutation(
               'INSERT INTO islands (name, altitude, district, radius, seed) VALUES (?, ?, ?, ?, ?);',
-              [`Sky Isle ${idx}`, 1190 + (idx % 5) * 12, 'Outpost', 4.6, 100 + idx * 71],
-              `เสกเกาะลอยฟ้าใหม่ Sky Isle ${idx}`,
+              [name, 1190 + (idx % 5) * 12, 'Outpost', 4.6, 100 + idx * 71],
+              t('log.addIsland', { name }),
             )
             if (res?.lastInsertId) sceneRef.current?.focusEntity('islands', res.lastInsertId)
-            notify('เกาะลอยฟ้าใหม่โผล่ขึ้นจากทะเลเมฆแล้ว!')
+            notify(t('toast.islandAdded'))
           }}
           onConnectRoute={async () => {
             if (!snapshot || snapshot.islands.length < 2) return
@@ -1705,327 +1551,319 @@ export function App() {
             await commitUiMutation(
               'INSERT INTO routes (from_island_id, to_island_id, route_type) VALUES (?, ?, ?);',
               [first, last, 'lantern path'],
-              `เชื่อมเส้นทางระหว่างเกาะ #${first} → #${last}`,
+              t('log.route', { a: first, b: last }),
             )
-            notify('เชื่อมเส้นทางแสงตะเกียงระหว่างเกาะแล้ว!')
+            notify(t('toast.routeAdded'))
           }}
         />
       )}
 
-      {/* Visitor Bar (/visit/:slug) */}
       {isVisitorMode && publishedWorld && (
-        <div className="visitor-bar glass-strong">
-          <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)', letterSpacing: '0.16em' }}>
-              {publishedWorld.crown_rank ? `👑 TOP #${publishedWorld.crown_rank} · ` : ''}
-              VISITING @{publishedWorld.owner_username} · {publishedWorld.elo_rating} ELO · {publishedWorld.visit_count} VISITS
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)' }}>
-              โคมลอยเยี่ยมเยียน {guestLanterns.length} ดวง (คลิกที่โคมลอยบนฟ้าเพื่ออ่านข้อความ)
-            </div>
-          </div>
-
-          <button className="pill-btn primary" onClick={() => setLanternModalOpen(true)}>
-            <Flame size={14} /> ปล่อยโคมลอยอวยพร
-          </button>
-
-          {actionLog.length > 0 && (
-            <button className="pill-btn" onClick={startTimeLapse}>
-              <History size={14} /> ดู Time-Lapse
-            </button>
-          )}
-
-          <button className="pill-btn" onClick={() => navigateTo('/sky')}>
-            <Globe size={14} /> กลับทะเลเมฆรวม
-          </button>
-
-          {isOwnerOfPublished ? (
-            <button className="pill-btn" onClick={() => navigateTo(`/build/${publishedWorld.slug}`)}>
-              กลับไปแก้ไขเกาะนี้
-            </button>
-          ) : (
-            <button className="pill-btn" onClick={() => navigateTo('/build')}>
-              <Sparkles size={14} /> สร้างเกาะของตัวเอง
-            </button>
-          )}
-        </div>
+        <VisitorBar
+          world={publishedWorld}
+          lanternCount={guestLanterns.length}
+          canReplay={actionLog.length > 0}
+          isOwner={isOwnerOfPublished}
+          onRelease={() => setLanternModalOpen(true)}
+          onReplay={startTimeLapse}
+          onPhoto={() => setCaptureModalOpen(true)}
+          onBackSky={() => navigateTo('/sky')}
+          onEdit={() => navigateTo(`/build/${publishedWorld.slug}`)}
+          onBuildOwn={() => navigateTo('/build')}
+        />
       )}
 
-      {/* Modals (Phase 1 + Phase 2) */}
-      <AuthShareModal
-        open={authModalOpen}
-        repoMode={repo.mode}
-        session={session}
-        currentTitle={snapshot?.meta.title ?? 'My Sky Castle'}
-        currentWorld={publishedWorld}
-        onClose={() => setAuthModalOpen(false)}
-        onGoogleLogin={async () => {
-          const s = await repo.signInWithGoogle()
-          if (s) {
+      {authModalOpen && (
+        <AuthShareModal
+          repoMode={repo.mode}
+          session={session}
+          currentTitle={snapshot?.meta.title ?? 'My Sky Castle'}
+          currentWorld={publishedWorld}
+          canPublish={isBuilderMode}
+          onClose={() => setAuthModalOpen(false)}
+          onGoogleLogin={async () => {
+            const s = await repo.signInWithGoogle()
+            if (s) {
+              setSession(s)
+              notify(t('toast.welcome', { name: s.profile.username }))
+            }
+          }}
+          onEmailLogin={async (email, password) => {
+            const s = await repo.signInWithEmail(email, password)
             setSession(s)
-            notify(`ยินดีต้อนรับ @${s.profile.username}! (✨ ${s.profile.stardust} Stardust)`)
-          }
-        }}
-        onEmailLogin={async (email, password) => {
-          const s = await repo.signInWithEmail(email, password)
-          setSession(s)
-          notify(`เข้าสู่ระบบสำเร็จ @${s.profile.username}`)
-        }}
-        onEmailSignUp={async (email, password, username, displayName) => {
-          const s = await repo.signUpWithEmail(email, password, username, displayName)
-          setSession(s)
-          notify(`สร้างบัญชี @${s.profile.username} สำเร็จ! รับ 120 ✨ Stardust`)
-        }}
-        onSignOut={async () => {
-          await repo.signOut()
-          setSession(null)
-          notify('ออกจากระบบแล้ว')
-        }}
-        onPublish={async ({ title, slug, isPublic }) => {
-          if (!snapshot) throw new Error('ยังไม่มีข้อมูลเกาะ')
-          const thumb = sceneRef.current?.captureThumbnail() ?? null
-          const saved = await repo.saveWorld({
-            worldId: publishedWorld?.id,
-            slug,
-            title,
-            snapshot: { ...snapshot, meta: { ...snapshot.meta, title } },
-            actionLog,
-            thumbnailDataUrl: thumb,
-            isPublic,
-          })
-          setPublishedWorld(saved)
-          refreshSharedSkyData().catch(() => {})
-          notify('บันทึกและสร้างลิงก์แชร์สำเร็จ! ✨')
-          return saved
-        }}
-        onOpenVisit={(slug) => navigateTo(`/visit/${slug}`)}
-      />
-
-      <GuestLanternModal
-        open={lanternModalOpen}
-        worldTitle={publishedWorld?.title ?? ''}
-        defaultName={session?.profile.display_name ?? ''}
-        onClose={() => setLanternModalOpen(false)}
-        onSubmit={async (input) => {
-          if (!publishedWorld) return
-          const created = await repo.releaseGuestLantern(publishedWorld.id, input)
-          const next = [created, ...guestLanterns]
-          setGuestLanterns(next)
-          sceneRef.current?.syncGuestLanterns(next, true)
-          audioRef.current?.playLantern()
-          notify('โคมลอยของคุณลอยขึ้นสู่ท้องฟ้าแล้ว! 🏮')
-          void fireLivingTriggers('on_guest_lantern')
-        }}
-      />
-
-      {/* Phase 3: Sky Bridges & Sky Guilds Modal */}
-      <GuildBridgeModal
-        open={socialModal.open}
-        session={session}
-        skyNodes={skyNodes}
-        myWorlds={myWorlds}
-        bridges={skyBridges}
-        guilds={skyGuilds}
-        activeGuildFilter={activeGuildFilter}
-        initialTab={socialModal.tab}
-        initialTargetWorldId={socialModal.targetWorldId}
-        onClose={() => setSocialModal((s) => ({ ...s, open: false }))}
-        onOpenAuth={() => {
-          setSocialModal((s) => ({ ...s, open: false }))
-          setAuthModalOpen(true)
-        }}
-        onRequestBridge={async (fromWorldId, toWorldId, bridgeType) => {
-          await repo.requestSkyBridge(fromWorldId, toWorldId, bridgeType)
-          await refreshSocialSkyData()
-          audioRef.current?.playLantern()
-          notify('ส่งคำขอเชื่อมสะพานลอยฟ้าแล้ว! 🌉')
-        }}
-        onRespondBridge={async (bridgeId, accept) => {
-          await repo.respondSkyBridge(bridgeId, accept)
-          await refreshSocialSkyData()
-          if (accept) audioRef.current?.playFanfare()
-          notify(accept ? 'เชื่อมต่อสะพานลอยฟ้าบน /sky แล้ว! ✨' : 'ปฏิเสธคำขอสะพานแล้ว')
-        }}
-        onRemoveBridge={async (bridgeId) => {
-          await repo.removeSkyBridge(bridgeId)
-          await refreshSocialSkyData()
-          audioRef.current?.playDelete()
-          notify('ยกเลิกสะพานลอยฟ้าแล้ว')
-        }}
-        onCreateGuild={async (input) => {
-          const g = await repo.createSkyGuild(input)
-          await refreshSocialSkyData()
-          audioRef.current?.playFanfare()
-          notify(`ก่อตั้ง Sky Guild "${g.name}" สำเร็จ! 🛡`)
-        }}
-        onJoinGuild={async (guildId, worldId) => {
-          const g = await repo.joinSkyGuild(guildId, worldId)
-          await refreshSocialSkyData()
-          audioRef.current?.playLantern()
-          notify(`เข้าร่วมกิลด์ "${g.name}" แล้ว!`)
-        }}
-        onLeaveGuild={async (guildId, worldId) => {
-          await repo.leaveSkyGuild(guildId, worldId)
-          if (activeGuildFilter === guildId) setActiveGuildFilter(null)
-          await refreshSocialSkyData()
-          notify('ออกจาก Sky Guild แล้ว')
-        }}
-        onFilterGuild={setActiveGuildFilter}
-        onFocusWorldOnSky={(wid) => sceneRef.current?.focusSkyNode(wid)}
-      />
-
-      <CaptureModal
-        open={captureModalOpen}
-        title={snapshot?.meta.title ?? 'Castle Above Clouds'}
-        author={publishedWorld?.owner_username ?? session?.profile.username ?? 'sky_architect'}
-        weather={snapshot?.meta.weather ?? 'moonlit'}
-        altitude={stats.maxAltitude}
-        shareUrl={publishedWorld ? `${window.location.origin}/visit/${publishedWorld.slug}` : undefined}
-        onClose={() => setCaptureModalOpen(false)}
-        onCapturePostcard={(aspect) =>
-          sceneRef.current!.capturePostcard({
-            aspect,
-            title: snapshot?.meta.title ?? 'Castle Above Clouds',
-            author: publishedWorld?.owner_username ?? session?.profile.username ?? 'sky_architect',
-            weather: snapshot?.meta.weather ?? 'moonlit',
-            altitude: stats.maxAltitude,
-            shareUrl: publishedWorld ? `${window.location.origin}/visit/${publishedWorld.slug}` : undefined,
-          })
-        }
-        onRecordReel={(onProgress) => sceneRef.current!.recordAutoReel(8, onProgress)}
-      />
-
-      <ExploreModal
-        open={exploreOpen}
-        worlds={exploreWorlds}
-        loading={exploreLoading}
-        sort={exploreSort}
-        onChangeSort={setExploreSort}
-        onClose={() => {
-          setExploreOpen(false)
-          if (route.kind === 'explore') navigateTo('/build')
-        }}
-        onVisitWorld={(slug) => navigateTo(`/visit/${slug}`)}
-      />
-
-      <TemplateModal
-        open={templateOpen}
-        onClose={() => setTemplateOpen(false)}
-        onPickTemplate={handlePickTemplate}
-      />
-
-      {/* Phase 2 Modals: Weekly Arena, Stardust Shop & Admin Panel */}
-      <ArenaModal
-        open={arenaOpen}
-        challenges={challenges}
-        activeChallenge={activeChallenge}
-        entries={challengeEntries}
-        currentSnapshot={snapshot}
-        publishedWorld={publishedWorld}
-        session={session}
-        onClose={() => {
-          setArenaOpen(false)
-          if (route.kind === 'arena') navigateTo('/build')
-        }}
-        onSubmitCurrentWorld={async (challengeId) => {
-          if (!snapshot || !session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
-          let world = publishedWorld
-          if (!world || world.owner_id !== session.userId) {
+            notify(t('toast.signedIn', { name: s.profile.username }))
+          }}
+          onEmailSignUp={async (email, password, username, displayName) => {
+            const s = await repo.signUpWithEmail(email, password, username, displayName)
+            setSession(s)
+            notify(t('toast.signedUp', { name: s.profile.username, n: s.profile.stardust ?? ECONOMY.startingStardust }))
+          }}
+          onSignOut={async () => {
+            await repo.signOut()
+            setSession(null)
+            notify(t('toast.signedOut'))
+          }}
+          onPublish={async ({ title, slug, isPublic }) => {
+            if (!snapshot) throw new Error(t('err.noWorld'))
             const thumb = sceneRef.current?.captureThumbnail() ?? null
-            const autoSlug = sanitizeSlug(`${snapshot.meta.title}-${session.profile.username}`) || `sky-${Date.now().toString(36)}`
-            world = await repo.saveWorld({
-              slug: autoSlug,
-              title: snapshot.meta.title,
-              snapshot,
+            const saved = await repo.saveWorld({
+              worldId: publishedWorld?.id,
+              slug,
+              title,
+              snapshot: { ...snapshot, meta: { ...snapshot.meta, title } },
               actionLog,
               thumbnailDataUrl: thumb,
-              isPublic: true,
+              isPublic,
             })
-            setPublishedWorld(world)
+            setPublishedWorld(saved)
+            refreshSharedSkyData().catch(() => {})
+            notify(t('toast.published'))
+            return saved
+          }}
+          onOpenVisit={(slug) => navigateTo(`/visit/${slug}`)}
+        />
+      )}
+
+      {lanternModalOpen && (
+        <GuestLanternModal
+          worldTitle={publishedWorld?.title ?? ''}
+          defaultName={session?.profile.display_name ?? ''}
+          onClose={() => setLanternModalOpen(false)}
+          onSubmit={async (input) => {
+            if (!publishedWorld) return
+            const created = await repo.releaseGuestLantern(publishedWorld.id, input)
+            const next = [created, ...guestLanterns]
+            setGuestLanterns(next)
+            sceneRef.current?.syncGuestLanterns(next, true)
+            audioRef.current?.playLantern()
+            notify(t('toast.lanternReleased'))
+            void fireLivingTriggers('on_guest_lantern')
+          }}
+        />
+      )}
+
+      {socialModal.open && (
+        <GuildBridgeModal
+          session={session}
+          skyNodes={skyNodes}
+          myWorlds={myWorlds}
+          bridges={skyBridges}
+          guilds={skyGuilds}
+          activeGuildFilter={activeGuildFilter}
+          initialTab={socialModal.tab}
+          initialTargetWorldId={socialModal.targetWorldId}
+          onClose={() => setSocialModal((s) => ({ ...s, open: false }))}
+          onOpenAuth={() => {
+            setSocialModal((s) => ({ ...s, open: false }))
+            setAuthModalOpen(true)
+          }}
+          onRequestBridge={async (fromWorldId, toWorldId, bridgeType) => {
+            await repo.requestSkyBridge(fromWorldId, toWorldId, bridgeType)
+            await refreshSocialSkyData()
+            audioRef.current?.playLantern()
+            notify(t('toast.bridgeRequested'))
+          }}
+          onRespondBridge={async (bridgeId, accept) => {
+            await repo.respondSkyBridge(bridgeId, accept)
+            await refreshSocialSkyData()
+            if (accept) audioRef.current?.playFanfare()
+            notify(accept ? t('toast.bridgeAccepted') : t('toast.bridgeDeclined'))
+          }}
+          onRemoveBridge={async (bridgeId) => {
+            await repo.removeSkyBridge(bridgeId)
+            await refreshSocialSkyData()
+            audioRef.current?.playDelete()
+            notify(t('toast.bridgeRemoved'))
+          }}
+          onCreateGuild={async (input) => {
+            const g = await repo.createSkyGuild(input)
+            await refreshSocialSkyData()
+            audioRef.current?.playFanfare()
+            notify(t('toast.guildCreated', { name: g.name }))
+          }}
+          onJoinGuild={async (guildId, worldId) => {
+            const g = await repo.joinSkyGuild(guildId, worldId)
+            await refreshSocialSkyData()
+            audioRef.current?.playLantern()
+            notify(t('toast.guildJoined', { name: g.name }))
+          }}
+          onLeaveGuild={async (guildId, worldId) => {
+            await repo.leaveSkyGuild(guildId, worldId)
+            if (activeGuildFilter === guildId) setActiveGuildFilter(null)
+            await refreshSocialSkyData()
+            notify(t('toast.guildLeft'))
+          }}
+          onFilterGuild={setActiveGuildFilter}
+          onFocusWorldOnSky={(wid) => sceneRef.current?.focusSkyNode(wid)}
+        />
+      )}
+
+      {captureModalOpen && (
+        <CaptureModal
+          title={snapshot?.meta.title ?? 'Castle Above Clouds'}
+          onClose={() => setCaptureModalOpen(false)}
+          onCapturePostcard={(aspect) =>
+            sceneRef.current!.capturePostcard({
+              aspect,
+              title: snapshot?.meta.title ?? 'Castle Above Clouds',
+              author: publishedWorld?.owner_username ?? session?.profile.username ?? 'sky_architect',
+              weather: snapshot?.meta.weather ?? 'moonlit',
+              altitude: stats.maxAltitude,
+              shareUrl: publishedWorld ? `${window.location.origin}/visit/${publishedWorld.slug}` : undefined,
+            })
           }
-          const { stardustAwarded } = await repo.submitChallengeEntry(challengeId, world.id)
-          await refreshChallengesData()
-          const fresh = await repo.getSession()
-          if (fresh) setSession(fresh)
-          notify(
-            stardustAwarded > 0
-              ? `ส่ง "${world.title}" เข้าประกวดแล้ว! ได้รับ +${stardustAwarded} ✨ Stardust`
-              : `อัปเดตผลงาน "${world.title}" ในรอบแข่งขันแล้ว!`,
-          )
-        }}
-        onBuildForChallenge={(ch) => {
-          setChallengeBuildMode(ch)
-          navigateTo('/build')
-          notify(`เปิดโหมดงบแข่งขัน: ${ch.thai_title}`)
-        }}
-        onEnterDuel={() => navigateTo('/duel')}
-        onVisitWorld={(slug) => navigateTo(`/visit/${slug}`)}
-        onOpenAuth={() => setAuthModalOpen(true)}
-      />
+          onRecordReel={(onProgress) => sceneRef.current!.recordAutoReel(8, onProgress)}
+        />
+      )}
 
-      <ShopModal
-        open={shopOpen}
-        session={session}
-        onClose={() => {
-          setShopOpen(false)
-          if (route.kind === 'shop') navigateTo('/build')
-        }}
-        onUnlock={async (itemKey) => {
-          await repo.unlockCosmetic(itemKey)
-          const fresh = await repo.getSession()
-          if (fresh) setSession(fresh)
-          notify('ปลดล็อกของแต่งระดับตำนานเรียบร้อย! ✨')
-        }}
-        onEquipItem={handleEquipShopItem}
-        onEnterDuel={() => navigateTo('/duel')}
-        onOpenAuth={() => setAuthModalOpen(true)}
-      />
+      {exploreOpen && (
+        <ExploreModal
+          worlds={exploreWorlds}
+          loading={exploreLoading}
+          sort={exploreSort}
+          onChangeSort={setExploreSort}
+          onClose={() => {
+            setExploreOpen(false)
+            if (route.kind === 'explore') navigateTo('/build')
+          }}
+          onVisitWorld={(slug) => navigateTo(`/visit/${slug}`)}
+        />
+      )}
 
-      <AdminPanelModal
-        open={adminOpen}
-        repoMode={repo.mode}
-        session={session}
-        challenges={challenges}
-        worlds={exploreWorlds}
-        onClose={() => {
-          setAdminOpen(false)
-          if (route.kind === 'admin') navigateTo('/build')
-        }}
-        onToggleDevAdmin={
-          repo.toggleDevAdmin
-            ? async () => {
-                const updated = await repo.toggleDevAdmin!()
-                setSession(updated)
-                notify(updated?.profile.is_admin ? 'เปิดสิทธิ์ Dev Admin แล้ว' : 'ปิดสิทธิ์ Dev Admin แล้ว')
-              }
-            : undefined
-        }
-        onCreateChallenge={async (input) => {
-          const created = await repo.createChallenge(input)
-          await refreshChallengesData()
-          notify(`เปิดรอบแข่งขันใหม่ "${created.thai_title}" แล้ว!`)
-        }}
-        onUpdateStatus={async (id, status) => {
-          await repo.updateChallengeStatus(id, status)
-          await refreshChallengesData()
-          notify(`เปลี่ยนสถานะรอบแข่งเป็น ${status.toUpperCase()} แล้ว`)
-        }}
-        onFinalize={async (id) => {
-          const { top3 } = await repo.finalizeChallenge(id)
-          await refreshChallengesData()
-          await refreshSharedSkyData()
-          const fresh = await repo.getSession()
-          if (fresh) setSession(fresh)
-          notify(`ประกาศผลแล้ว! แชมป์อันดับ #1: ${top3[0]?.world.title ?? '—'} 👑`)
-        }}
-        onToggleWorldPublic={async (wid, nextPub) => {
-          await repo.toggleWorldVisibility(wid, nextPub)
-          setExploreWorlds(await repo.listPublicWorlds('elo'))
-          notify(nextPub ? 'เปิดเกาะเป็นสาธารณะแล้ว' : 'ซ่อนเกาะจากทะเลเมฆรวมแล้ว')
-        }}
-      />
+      {templateOpen && <TemplateModal onClose={() => setTemplateOpen(false)} onPickTemplate={handlePickTemplate} />}
 
-      {toast && <div className={`toast glass-strong ${toast.err ? 'err' : ''}`}>{toast.text}</div>}
+      {arenaOpen && (
+        <ArenaModal
+          challenges={challenges}
+          activeChallenge={activeChallenge}
+          entries={challengeEntries}
+          currentSnapshot={snapshot}
+          publishedWorld={publishedWorld}
+          session={session}
+          onClose={() => {
+            setArenaOpen(false)
+            if (route.kind === 'arena') navigateTo('/build')
+          }}
+          onSubmitCurrentWorld={async (challengeId) => {
+            if (!snapshot || !session) throw new Error(t('err.signInFirst'))
+            let world = publishedWorld
+            if (!world || world.owner_id !== session.userId) {
+              const thumb = sceneRef.current?.captureThumbnail() ?? null
+              const autoSlug = sanitizeSlug(`${snapshot.meta.title}-${session.profile.username}`) || `sky-${Date.now().toString(36)}`
+              world = await repo.saveWorld({
+                slug: autoSlug,
+                title: snapshot.meta.title,
+                snapshot,
+                actionLog,
+                thumbnailDataUrl: thumb,
+                isPublic: true,
+              })
+              setPublishedWorld(world)
+            }
+            const { stardustAwarded } = await repo.submitChallengeEntry(challengeId, world.id)
+            await refreshChallengesData()
+            const fresh = await repo.getSession()
+            if (fresh) setSession(fresh)
+            notify(
+              stardustAwarded > 0
+                ? t('toast.contestSubmitted', { title: world.title, n: stardustAwarded })
+                : t('toast.contestUpdated', { title: world.title }),
+            )
+          }}
+          onBuildForChallenge={(ch) => {
+            setChallengeBuildMode(ch)
+            navigateTo('/build')
+            notify(t('toast.contestMode', { title: challengeTitle(ch, lang) }))
+          }}
+          onEnterDuel={() => navigateTo('/duel')}
+          onVisitWorld={(slug) => navigateTo(`/visit/${slug}`)}
+          onOpenAuth={() => setAuthModalOpen(true)}
+        />
+      )}
+
+      {shopOpen && (
+        <ShopModal
+          session={session}
+          onClose={() => {
+            setShopOpen(false)
+            if (route.kind === 'shop') navigateTo('/build')
+          }}
+          onUnlock={async (itemKey) => {
+            await repo.unlockCosmetic(itemKey)
+            const fresh = await repo.getSession()
+            if (fresh) setSession(fresh)
+            notify(t('toast.unlocked'))
+          }}
+          onEquipItem={handleEquipShopItem}
+          onEnterDuel={() => navigateTo('/duel')}
+          onOpenAuth={() => setAuthModalOpen(true)}
+        />
+      )}
+
+      {adminOpen && (
+        <AdminPanelModal
+          repoMode={repo.mode}
+          session={session}
+          challenges={challenges}
+          worlds={exploreWorlds}
+          onClose={() => {
+            setAdminOpen(false)
+            if (route.kind === 'admin') navigateTo('/build')
+          }}
+          onToggleDevAdmin={
+            repo.toggleDevAdmin
+              ? async () => {
+                  const updated = await repo.toggleDevAdmin!()
+                  setSession(updated)
+                  notify(updated?.profile.is_admin ? t('toast.adminOn') : t('toast.adminOff'))
+                }
+              : undefined
+          }
+          onCreateChallenge={async (input) => {
+            const created = await repo.createChallenge(input)
+            await refreshChallengesData()
+            notify(t('toast.challengeCreated', { title: challengeTitle(created, lang) }))
+          }}
+          onUpdateStatus={async (id, status) => {
+            await repo.updateChallengeStatus(id, status)
+            await refreshChallengesData()
+            notify(t('toast.challengeStatus', { status: t(`arena.status.${status}` as TKey) }))
+          }}
+          onFinalize={async (id) => {
+            const { top3 } = await repo.finalizeChallenge(id)
+            await refreshChallengesData()
+            await refreshSharedSkyData()
+            const fresh = await repo.getSession()
+            if (fresh) setSession(fresh)
+            notify(t('toast.challengeFinal', { title: top3[0]?.world.title ?? '—' }))
+          }}
+          onToggleWorldPublic={async (wid, nextPub) => {
+            await repo.toggleWorldVisibility(wid, nextPub)
+            setExploreWorlds(await repo.listPublicWorlds('elo'))
+            notify(nextPub ? t('toast.worldPublic') : t('toast.worldHidden'))
+          }}
+          onOpenAuth={() => setAuthModalOpen(true)}
+        />
+      )}
+
+      {menuOpen && (
+        <GameMenu
+          mode={shellMode}
+          arenaOpen={arenaOpen}
+          muted={audioMuted}
+          isLocalMode={repo.mode === 'local'}
+          canStartNewWorld={isBuilderMode}
+          canOpenAdmin={Boolean(session?.profile.is_admin || repo.mode === 'local')}
+          onClose={() => setMenuOpen(false)}
+          onNavigate={handleNavigate}
+          onToggleMute={toggleMute}
+          onNewWorld={() => setTemplateOpen(true)}
+          onExplore={() => setExploreOpen(true)}
+          onAdmin={() => setAdminOpen(true)}
+        />
+      )}
+
+      {toast && <Toast text={toast.text} err={toast.err} />}
     </>
   )
 }

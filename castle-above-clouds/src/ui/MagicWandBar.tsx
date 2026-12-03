@@ -1,7 +1,10 @@
-import { Code2, Play, Sparkles, Wand2, X } from 'lucide-react'
+import { CircleAlert, Lightbulb, Play, ScrollText, TriangleAlert, WandSparkles } from 'lucide-react'
 import { useState } from 'react'
 import { QUICK_SPELL_CHIPS, castMagicWand, isGeminiWandConfigured } from '../domain/magicWand'
+import { spellChipText } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
 import type { MagicSpellResult, WorldSnapshot } from '../sql/types'
+import { PanelHead } from './kit'
 
 interface MagicWandBarProps {
   open: boolean
@@ -12,14 +15,8 @@ interface MagicWandBarProps {
   onOpenInRuneSql: (sql: string) => void
 }
 
-export function MagicWandBar({
-  open,
-  snapshot,
-  unlockedItems,
-  onClose,
-  onExecuteSpell,
-  onOpenInRuneSql,
-}: MagicWandBarProps) {
+export function MagicWandBar({ open, snapshot, unlockedItems, onClose, onExecuteSpell, onOpenInRuneSql }: MagicWandBarProps) {
+  const { t, lang } = usePrefs()
   const [prompt, setPrompt] = useState('')
   const [casting, setCasting] = useState(false)
   const [applying, setApplying] = useState(false)
@@ -36,8 +33,7 @@ export function MagicWandBar({
     if (textOverride) setPrompt(textOverride)
     setCasting(true)
     try {
-      const result = await castMagicWand(q, snapshot, unlockedItems)
-      setPreview(result)
+      setPreview(await castMagicWand(q, snapshot, unlockedItems))
     } finally {
       setCasting(false)
     }
@@ -56,25 +52,27 @@ export function MagicWandBar({
   }
 
   return (
-    <section className="wand-bar glass-strong" aria-label="AI-to-SQL Magic Wand">
-      <div className="wand-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Wand2 size={15} color="#c08cff" />
-          <strong style={{ fontSize: 13 }}>AI-to-SQL Magic Wand</strong>
-          <span
-            className="mode-badge"
-            style={{
-              color: geminiReady ? '#c08cff' : 'var(--cyan)',
-              borderColor: geminiReady ? 'rgba(192, 140, 255, 0.45)' : 'rgba(123, 232, 255, 0.4)',
-            }}
-          >
-            {geminiReady ? '✦ Gemini Proxy + Local' : '⚡ Local Thai/EN Engine'}
+    <section
+      className="wand-bar panel"
+      aria-labelledby="wand-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+        }
+      }}
+    >
+      <PanelHead
+        titleId="wand-title"
+        icon={
+          <span className="drawer-title-icon drawer-title-icon--wand">
+            <WandSparkles size={18} aria-hidden="true" />
           </span>
-        </div>
-        <button className="mini-btn" onClick={onClose} title="ปิด Magic Wand">
-          <X size={14} />
-        </button>
-      </div>
+        }
+        title={t('wand.title')}
+        eyebrow={geminiReady ? t('wand.engineAi') : t('wand.engineLocal')}
+        onClose={onClose}
+      />
 
       <form
         className="wand-form"
@@ -84,69 +82,71 @@ export function MagicWandBar({
         }}
       >
         <input
+          className="input grow"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder='พิมพ์คำสั่งไทย/EN เช่น "สร้างหอคอยสีม่วงล้อมรอบปราสาท 4 ต้น และเปิดโหมดออโรร่า"'
+          placeholder={t('wand.placeholder')}
+          aria-label={t('wand.input')}
           autoFocus
         />
-        <button className="pill-btn primary" type="submit" disabled={casting || !prompt.trim()}>
-          <Sparkles size={14} /> {casting ? 'กำลังร่าย...' : 'แปลงเป็น SQL'}
+        <button type="submit" className="btn btn--primary" disabled={casting || !prompt.trim()} aria-busy={casting}>
+          <WandSparkles size={16} aria-hidden="true" /> {casting ? t('wand.casting') : t('wand.compile')}
         </button>
       </form>
 
-      <div className="wand-chips">
-        {QUICK_SPELL_CHIPS.map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            className="mini-btn"
-            onClick={() => void handleCompile(chip.prompt)}
-            title={chip.prompt}
-          >
-            ✦ {chip.label}
-          </button>
-        ))}
+      <div className="stack-sm">
+        <span className="field__hint row" style={{ gap: '0.35rem' }}>
+          <Lightbulb size={13} aria-hidden="true" /> {t('wand.ideas')}
+        </span>
+        <div className="row">
+          {QUICK_SPELL_CHIPS.map((chip) => {
+            const text = spellChipText(chip, lang)
+            return (
+              <button key={chip.id} type="button" className="btn btn--sm" title={text.prompt} onClick={() => void handleCompile(text.prompt)}>
+                {text.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      {preview && (
-        <div className={`wand-preview ${preview.ok ? '' : 'err'}`}>
-          {preview.ok ? (
-            <>
-              <div className="wand-preview-meta">
-                <span>
-                  {preview.tier === 'gemini' ? '✦ Gemini AI' : '⚡ Local Spell Engine'} ·{' '}
-                  {preview.statementsCount} คำสั่ง SQL
-                </span>
-                <span style={{ color: 'var(--ink)' }}>{preview.explanation}</span>
+      {preview ? (
+        preview.ok ? (
+          <div className="box stack" aria-live="polite">
+            <div className="row-between">
+              <span style={{ fontSize: 'var(--fs-sm)' }}>{preview.explanation}</span>
+              <span className="chip chip--sky">{t('wand.statements', { n: preview.statementsCount })}</span>
+            </div>
+            {preview.warning ? (
+              <div className="notice notice--brass">
+                <TriangleAlert size={15} className="text-brass" aria-hidden="true" />
+                <span>{preview.warning}</span>
               </div>
-              {preview.warning && <div className="wand-warn">⚠ {preview.warning}</div>}
-              <pre className="wand-sql">{preview.sql}</pre>
-              <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="mini-btn"
-                  onClick={() => {
-                    onOpenInRuneSql(preview.sql)
-                    onClose()
-                  }}
-                >
-                  <Code2 size={13} /> แก้ต่อใน Rune SQL
-                </button>
-                <button
-                  type="button"
-                  className="pill-btn primary"
-                  disabled={applying}
-                  onClick={() => void handleApply()}
-                >
-                  <Play size={13} /> {applying ? 'กำลังร่าย...' : 'ร่ายคาถาลงเกาะ (Apply)'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div style={{ fontSize: 12.5, color: 'var(--err)' }}>⚠ {preview.error}</div>
-          )}
-        </div>
-      )}
+            ) : null}
+            <pre className="code">{preview.sql}</pre>
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => {
+                  onOpenInRuneSql(preview.sql)
+                  onClose()
+                }}
+              >
+                <ScrollText size={15} aria-hidden="true" /> {t('wand.editInRune')}
+              </button>
+              <button type="button" className="btn btn--primary" disabled={applying} aria-busy={applying} onClick={() => void handleApply()}>
+                <Play size={15} aria-hidden="true" /> {applying ? t('wand.casting') : t('wand.apply')}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="notice notice--error" role="alert">
+            <CircleAlert size={16} aria-hidden="true" />
+            <span>{preview.error}</span>
+          </div>
+        )
+      ) : null}
     </section>
   )
 }

@@ -1,32 +1,24 @@
-import {
-  Camera,
-  Check,
-  Compass,
-  Copy,
-  Download,
-  Flame,
-  Globe,
-  Lock,
-  LogOut,
-  Sparkles,
-  Video,
-  X,
-} from 'lucide-react'
+import { Camera, Check, Compass, Copy, Download, Flame, Globe, Lock, LogIn, LogOut, Sparkles, TriangleAlert, Video } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { COLOR_PALETTE } from '../engine/colors'
 import { WEATHER_PRESETS } from '../engine/weather'
+import { templateDescription, templateName, weatherName } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import { type AuthSession, sanitizeSlug } from '../services/repository'
 import { TEMPLATES } from '../sql/templates'
-import type { PublishedWorld, TemplateId, WeatherPreset } from '../sql/types'
+import type { PublishedWorld, TemplateId } from '../sql/types'
+import { ConfirmButton, ErrorNote, Field, Modal, Swatches } from './kit'
 
-/* ==================== AUTH & PUBLISH / SHARE MODAL ==================== */
+/* ==================== Sign in · Save & share ==================== */
 
 interface AuthShareModalProps {
-  open: boolean
   repoMode: 'supabase' | 'local'
   session: AuthSession | null
   currentTitle: string
   currentWorld: PublishedWorld | null
+  /** Only the builder can publish; elsewhere this dialog is the account screen */
+  canPublish: boolean
   onClose: () => void
   onGoogleLogin: () => Promise<void>
   onEmailLogin: (email: string, password: string) => Promise<void>
@@ -37,7 +29,8 @@ interface AuthShareModalProps {
 }
 
 export function AuthShareModal(props: AuthShareModalProps) {
-  const { open, session, currentTitle, currentWorld, repoMode } = props
+  const { session, currentTitle, currentWorld, repoMode } = props
+  const { t } = usePrefs()
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -51,18 +44,6 @@ export function AuthShareModal(props: AuthShareModalProps) {
   const [error, setError] = useState('')
   const [published, setPublished] = useState<PublishedWorld | null>(currentWorld)
   const [copied, setCopied] = useState(false)
-
-  useEffect(() => {
-    if (open) {
-      setTitle(currentTitle)
-      setSlug(currentWorld?.slug || sanitizeSlug(currentTitle) || 'my-sky-castle')
-      setIsPublic(currentWorld?.is_public ?? true)
-      setPublished(currentWorld)
-      setError('')
-    }
-  }, [open, currentTitle, currentWorld])
-
-  if (!open) return null
 
   const shareUrl = published ? `${window.location.origin}/visit/${published.slug}` : ''
   const profileUrl = session ? `${window.location.origin}/@${session.profile.username}` : ''
@@ -80,366 +61,328 @@ export function AuthShareModal(props: AuthShareModalProps) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={props.onClose}>
-      <div className="modal-card glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">
-              SAVE & SHARE · {repoMode === 'supabase' ? 'SUPABASE ONLINE' : 'LOCAL DEV MODE'}
-            </div>
-            <h2>{session ? 'บันทึกและแชร์เกาะของคุณ' : 'เข้าสู่ระบบเพื่อบันทึกและแชร์เกาะ'}</h2>
-          </div>
-          <button className="mini-btn" onClick={props.onClose}>
-            <X size={15} />
+    <Modal
+      title={session ? (props.canPublish ? t('auth.titleIn') : `@${session.profile.username}`) : t('auth.titleOut')}
+      eyebrow={props.canPublish ? t('auth.eyebrow') : undefined}
+      onClose={props.onClose}
+    >
+      {!session ? (
+        <>
+          <p className="modal__lead">{t('auth.intro')}</p>
+          <button
+            type="button"
+            className="btn btn--primary btn--lg btn--block"
+            disabled={busy}
+            onClick={() => run(props.onGoogleLogin)}
+          >
+            <LogIn size={17} aria-hidden="true" />
+            {repoMode === 'local' ? t('auth.quick') : t('auth.google')}
           </button>
-        </div>
 
-        {!session ? (
-          <>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-soft)', lineHeight: 1.6 }}>
-              ปราสาทที่คุณกำลังสร้างจะถูกเก็บรักษาไว้ครบถ้วนและผูกกับบัญชีของคุณทันทีหลังเข้าสู่ระบบ
-            </p>
+          <div className="row" style={{ gap: 'var(--sp-3)' }} aria-hidden="true">
+            <hr className="divider grow" />
+            <span className="field__hint">{t('auth.orEmail')}</span>
+            <hr className="divider grow" />
+          </div>
 
+          <div className="seg seg--block" role="tablist">
             <button
-              className="pill-btn primary"
-              style={{ justifyContent: 'center', padding: '10px 16px' }}
-              disabled={busy}
-              onClick={() => run(props.onGoogleLogin)}
+              type="button"
+              role="tab"
+              aria-selected={authTab === 'signin'}
+              className="seg__item"
+              onClick={() => setAuthTab('signin')}
             >
-              <Sparkles size={15} />
-              {repoMode === 'local'
-                ? '1-Click Quick Sign-In (Sky Architect · Local Mode)'
-                : 'เข้าสู่ระบบด้วย Google'}
+              {t('auth.tabSignIn')}
             </button>
-
-            <div className="btn-row" style={{ borderBottom: '1px solid var(--line)', paddingBottom: 8 }}>
-              <button
-                className={`dock-tab ${authTab === 'signin' ? 'active' : ''}`}
-                onClick={() => setAuthTab('signin')}
-              >
-                เข้าสู่ระบบด้วยอีเมล
-              </button>
-              <button
-                className={`dock-tab ${authTab === 'signup' ? 'active' : ''}`}
-                onClick={() => setAuthTab('signup')}
-              >
-                สมัครสมาชิกใหม่
-              </button>
-            </div>
-
-            <form
-              style={{ display: 'flex', flexDirection: 'column', gap: 9 }}
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (authTab === 'signin') run(() => props.onEmailLogin(email, password))
-                else run(() => props.onEmailSignUp(email, password, username, displayName))
-              }}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={authTab === 'signup'}
+              className="seg__item"
+              onClick={() => setAuthTab('signup')}
             >
-              {authTab === 'signup' && (
-                <>
-                  <div>
-                    <label className="field-label">ชื่อผู้ใช้ (@username สำหรับลิงก์แชร์)</label>
+              {t('auth.tabSignUp')}
+            </button>
+          </div>
+
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (authTab === 'signin') run(() => props.onEmailLogin(email, password))
+              else run(() => props.onEmailSignUp(email, password, username, displayName))
+            }}
+          >
+            {authTab === 'signup' ? (
+              <div className="grid-2">
+                <Field label={t('auth.username')} hint={t('auth.usernameHint')}>
+                  {(id) => (
                     <input
-                      className="text-input"
-                      placeholder="เช่น sky_builder"
+                      id={id}
+                      className="input"
+                      autoComplete="username"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       required
                     />
-                  </div>
-                  <div>
-                    <label className="field-label">ชื่อแสดงผล (Display Name)</label>
+                  )}
+                </Field>
+                <Field label={t('auth.displayName')}>
+                  {(id) => (
                     <input
-                      className="text-input"
-                      placeholder="เช่น Nong Sky"
+                      id={id}
+                      className="input"
+                      autoComplete="nickname"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                     />
-                  </div>
-                </>
-              )}
-              <div>
-                <label className="field-label">อีเมล</label>
+                  )}
+                </Field>
+              </div>
+            ) : null}
+            <Field label={t('auth.email')}>
+              {(id) => (
                 <input
-                  className="text-input"
+                  id={id}
+                  className="input"
                   type="email"
-                  placeholder="you@example.com"
+                  autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
                 />
-              </div>
-              <div>
-                <label className="field-label">รหัสผ่าน</label>
+              )}
+            </Field>
+            <Field label={t('auth.password')}>
+              {(id) => (
                 <input
-                  className="text-input"
+                  id={id}
+                  className="input"
                   type="password"
-                  placeholder="••••••••"
+                  autoComplete={authTab === 'signin' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
                 />
-              </div>
-              {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
-              <button className="pill-btn primary" type="submit" disabled={busy} style={{ justifyContent: 'center' }}>
-                {authTab === 'signin' ? 'เข้าสู่ระบบ' : 'สร้างบัญชีและบันทึกเกาะ'}
-              </button>
-            </form>
-          </>
-        ) : (
-          <>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '9px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--line)',
-                background: 'rgba(255,255,255,0.03)',
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 500, fontSize: 13.5 }}>{session.profile.display_name}</div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--warm)' }}>
-                  @{session.profile.username}
-                </div>
-              </div>
-              <button className="mini-btn" onClick={() => run(props.onSignOut)}>
-                <LogOut size={13} /> ออกจากระบบ
-              </button>
-            </div>
-
-            <div>
-              <label className="field-label">ชื่ออาณาจักร / ปราสาท</label>
-              <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} />
-            </div>
-
-            <div>
-              <label className="field-label">ลิงก์เฉพาะของเกาะ (/visit/{sanitizeSlug(slug) || '...'})</label>
-              <input
-                className="text-input"
-                value={slug}
-                onChange={(e) => setSlug(e.target.value)}
-                placeholder="my-sky-castle"
-              />
-            </div>
-
-            <div className="btn-row">
-              <button
-                className={`mini-btn ${isPublic ? 'active' : ''}`}
-                style={isPublic ? { borderColor: 'var(--ok)', color: 'var(--ok)' } : undefined}
-                onClick={() => setIsPublic(true)}
-              >
-                <Globe size={13} /> สาธารณะ (เพื่อนบินมาดู + จุดโคมลอยได้)
-              </button>
-              <button
-                className={`mini-btn ${!isPublic ? 'active' : ''}`}
-                style={!isPublic ? { borderColor: 'var(--warm)', color: 'var(--warm)' } : undefined}
-                onClick={() => setIsPublic(false)}
-              >
-                <Lock size={13} /> ส่วนตัว
-              </button>
-            </div>
-
-            {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
-
-            <button
-              className="pill-btn primary"
-              style={{ justifyContent: 'center', padding: '10px 16px' }}
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const res = await props.onPublish({ title, slug: sanitizeSlug(slug), isPublic })
-                  setPublished(res)
-                })
-              }
-            >
-              {busy ? 'กำลังบันทึก...' : published ? 'อัปเดตเกาะที่เผยแพร่แล้ว' : 'บันทึกและสร้างลิงก์แชร์'}
+              )}
+            </Field>
+            {error ? <ErrorNote>{error}</ErrorNote> : null}
+            <button type="submit" className="btn btn--block" disabled={busy}>
+              {authTab === 'signin' ? t('auth.submitIn') : t('auth.submitUp')}
             </button>
+          </form>
+        </>
+      ) : (
+        <>
+          <div className="box row-between">
+            <div>
+              <div style={{ fontWeight: 600 }}>{session.profile.display_name}</div>
+              <div className="field__hint">@{session.profile.username}</div>
+            </div>
+            <button type="button" className="btn btn--sm btn--ghost" onClick={() => run(props.onSignOut)}>
+              <LogOut size={15} aria-hidden="true" /> {t('auth.signOut')}
+            </button>
+          </div>
 
-            {published && (
-              <div
-                style={{
-                  border: '1px solid rgba(141, 230, 190, 0.35)',
-                  background: 'rgba(141, 230, 190, 0.06)',
-                  borderRadius: 11,
-                  padding: 12,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 500 }}>
-                  เผยแพร่สำเร็จ! ส่งลิงก์นี้ให้เพื่อนบินเข้ามาชมและปล่อยโคมลอยได้เลย:
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input className="text-input" readOnly value={shareUrl} style={{ fontFamily: 'var(--mono)', fontSize: 11.5 }} />
-                  <button
-                    className="mini-btn"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(shareUrl)
-                      setCopied(true)
-                      setTimeout(() => setCopied(false), 2000)
-                    }}
-                  >
-                    {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'คัดลอกแล้ว' : 'คัดลอก'}
+          {props.canPublish ? (
+            <>
+              <Field label={t('share.title')}>
+                {(id) => (
+                  <input id={id} className="input" value={title} maxLength={60} onChange={(e) => setTitle(e.target.value)} />
+                )}
+              </Field>
+              <Field label={t('share.slug')} hint={`/visit/${sanitizeSlug(slug) || '…'}`}>
+                {(id) => (
+                  <input
+                    id={id}
+                    className="input input--code"
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                    placeholder="my-sky-castle"
+                  />
+                )}
+              </Field>
+
+              <div className="field">
+                <span className="field__label">{t('share.visibility')}</span>
+                <div className="grid-2">
+                  <button type="button" className="option" aria-pressed={isPublic} onClick={() => setIsPublic(true)}>
+                    <Globe size={18} aria-hidden="true" />
+                    <span>
+                      <span className="option__title">{t('share.public')}</span>
+                      <br />
+                      <span className="option__text">{t('share.publicHint')}</span>
+                    </span>
+                  </button>
+                  <button type="button" className="option" aria-pressed={!isPublic} onClick={() => setIsPublic(false)}>
+                    <Lock size={18} aria-hidden="true" />
+                    <span>
+                      <span className="option__title">{t('share.private')}</span>
+                      <br />
+                      <span className="option__text">{t('share.privateHint')}</span>
+                    </span>
                   </button>
                 </div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                  ลิงก์โปรไฟล์หลัก: {profileUrl}
-                </div>
-                <button
-                  className="mini-btn"
-                  onClick={() => {
-                    props.onClose()
-                    props.onOpenVisit(published.slug)
-                  }}
-                >
-                  <Compass size={13} /> เปิดดูหน้า Visitor Mode ของเกาะนี้ →
-                </button>
               </div>
-            )}
-          </>
-        )}
-      </div>
-    </div>
+
+              {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+              <button
+                type="button"
+                className="btn btn--primary btn--lg btn--block"
+                disabled={busy}
+                aria-busy={busy}
+                onClick={() =>
+                  run(async () => {
+                    const res = await props.onPublish({ title, slug: sanitizeSlug(slug), isPublic })
+                    setPublished(res)
+                  })
+                }
+              >
+                {busy ? t('common.saving') : published ? t('share.update') : t('share.save')}
+              </button>
+
+              {published ? (
+                <div className="notice notice--ok" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                  <span className="row">
+                    <Check size={16} aria-hidden="true" /> {t('share.done')}
+                  </span>
+                  <div className="field__row">
+                    <input className="input input--code" readOnly value={shareUrl} aria-label={t('share.slug')} />
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(shareUrl)
+                        setCopied(true)
+                        setTimeout(() => setCopied(false), 2000)
+                      }}
+                    >
+                      {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                      {copied ? t('common.copied') : t('common.copy')}
+                    </button>
+                  </div>
+                  <span className="field__hint">
+                    {t('share.profile')}: <span className="mono">{profileUrl}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => {
+                      props.onClose()
+                      props.onOpenVisit(published.slug)
+                    }}
+                  >
+                    <Compass size={15} aria-hidden="true" /> {t('share.openVisit')}
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : error ? (
+            <ErrorNote>{error}</ErrorNote>
+          ) : null}
+        </>
+      )}
+    </Modal>
   )
 }
 
-/* ==================== RELEASE GUEST LANTERN MODAL ==================== */
+/* ==================== Guest wish lantern ==================== */
 
-interface GuestLanternModalProps {
-  open: boolean
+export function GuestLanternModal({
+  worldTitle,
+  defaultName,
+  onClose,
+  onSubmit,
+}: {
   worldTitle: string
   defaultName: string
   onClose: () => void
   onSubmit: (input: { authorName: string; message: string; color: string }) => Promise<void>
-}
-
-export function GuestLanternModal({ open, worldTitle, defaultName, onClose, onSubmit }: GuestLanternModalProps) {
+}) {
+  const { t } = usePrefs()
   const [authorName, setAuthorName] = useState(defaultName)
   const [message, setMessage] = useState('')
   const [color, setColor] = useState('warm')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (open) {
-      setAuthorName(defaultName)
-      setMessage('')
-      setError('')
-    }
-  }, [open, defaultName])
-
-  if (!open) return null
-
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">GUEST SKY LANTERN</div>
-            <h2>ปล่อยโคมลอยอวยพรบนเกาะ</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-
-        <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-soft)' }}>
-          โคมของคุณจะลอยวนรอบปราสาท <strong>{worldTitle}</strong> ให้เจ้าของเกาะและผู้มาเยือนคนอื่นคลิกอ่านได้
-        </p>
-
-        <form
-          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
-          onSubmit={async (e) => {
-            e.preventDefault()
-            setBusy(true)
-            setError('')
-            try {
-              await onSubmit({ authorName, message, color })
-              onClose()
-            } catch (err) {
-              setError(err instanceof Error ? err.message : String(err))
-            } finally {
-              setBusy(false)
-            }
-          }}
-        >
-          <div>
-            <label className="field-label">ชื่อของคุณ (ไม่ต้องสมัครสมาชิกก็ปล่อยโคมได้)</label>
+    <Modal title={t('lantern.title')} onClose={onClose}>
+      <p className="modal__lead">{t('lantern.intro', { title: worldTitle })}</p>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            await onSubmit({ authorName, message, color })
+            onClose()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <Field label={t('lantern.name')} hint={t('lantern.nameHint')}>
+          {(id) => (
             <input
-              className="text-input"
+              id={id}
+              className="input"
               maxLength={32}
-              placeholder="เช่น นะโม / Sky Traveler"
+              placeholder={t('lantern.namePh')}
               value={authorName}
               onChange={(e) => setAuthorName(e.target.value)}
               required
             />
-          </div>
-
-          <div>
-            <label className="field-label">ข้อความบนโคม ({message.length}/140)</label>
+          )}
+        </Field>
+        <Field label={t('lantern.message')} hint={<span className="num">{message.length}/140</span>}>
+          {(id) => (
             <textarea
-              className="text-input"
+              id={id}
+              className="textarea"
               rows={3}
               maxLength={140}
-              placeholder="ปราสาทสวยมาก! แวะมาจุดโคมทิ้งไว้ให้นะ ✨"
+              placeholder={t('lantern.messagePh')}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               required
             />
-          </div>
-
-          <div>
-            <label className="field-label">สีแสงไฟของโคมลอย</label>
-            <div className="swatch-row">
-              {COLOR_PALETTE.map((c) => (
-                <button
-                  type="button"
-                  key={c.id}
-                  className={`swatch-btn ${color === c.id ? 'active' : ''}`}
-                  style={{ '--c': c.hex } as React.CSSProperties}
-                  title={c.label}
-                  onClick={() => setColor(c.id)}
-                />
-              ))}
-            </div>
-          </div>
-
-          {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
-
-          <button className="pill-btn primary" type="submit" disabled={busy} style={{ justifyContent: 'center' }}>
-            <Flame size={14} /> {busy ? 'กำลังจุดโคม...' : 'ปล่อยโคมลอยขึ้นฟ้า!'}
-          </button>
-        </form>
-      </div>
-    </div>
+          )}
+        </Field>
+        <Swatches
+          label={t('lantern.color')}
+          options={COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))}
+          value={color}
+          onChange={setColor}
+        />
+        {error ? <ErrorNote>{error}</ErrorNote> : null}
+        <button type="submit" className="btn btn--primary btn--lg btn--block" disabled={busy} aria-busy={busy}>
+          <Flame size={17} aria-hidden="true" /> {busy ? t('lantern.busy') : t('lantern.submit')}
+        </button>
+      </form>
+    </Modal>
   )
 }
 
-/* ==================== POSTCARD & AUTO-REEL CAPTURE MODAL ==================== */
-
-interface CaptureModalProps {
-  open: boolean
-  title: string
-  author: string
-  weather: WeatherPreset
-  altitude: number
-  shareUrl?: string
-  onClose: () => void
-  onCapturePostcard: (aspect: '9:16' | '16:9') => string
-  onRecordReel: (onProgress: (ratio: number) => void) => Promise<Blob>
-}
+/* ==================== Photo & clip ==================== */
 
 export function CaptureModal({
-  open,
   title,
   onClose,
   onCapturePostcard,
   onRecordReel,
-}: CaptureModalProps) {
+}: {
+  title: string
+  onClose: () => void
+  onCapturePostcard: (aspect: '9:16' | '16:9') => string
+  onRecordReel: (onProgress: (ratio: number) => void) => Promise<Blob>
+}) {
+  const { t } = usePrefs()
   const [aspect, setAspect] = useState<'9:16' | '16:9'>('9:16')
   const [previewUrl, setPreviewUrl] = useState<string>('')
   const [recording, setRecording] = useState(false)
@@ -447,258 +390,216 @@ export function CaptureModal({
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!open) return
     setError('')
     try {
       setPreviewUrl(onCapturePostcard(aspect))
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
-  }, [open, aspect, onCapturePostcard])
-
-  if (!open) return null
+  }, [aspect, onCapturePostcard])
 
   const safeName = sanitizeSlug(title) || 'castle-above-clouds'
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">VIRAL STUDIO · POSTCARD & AUTO-REEL</div>
-            <h2>ถ่ายโปสการ์ด & อัดคลิปบินโฉบ</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
+    <Modal title={t('cap.title')} onClose={onClose}>
+      <div className="row-between">
+        <div className="seg" role="group" aria-label={t('cap.title')}>
+          <button type="button" className="seg__item" aria-pressed={aspect === '9:16'} onClick={() => setAspect('9:16')}>
+            {t('cap.portrait')}
+          </button>
+          <button type="button" className="seg__item" aria-pressed={aspect === '16:9'} onClick={() => setAspect('16:9')}>
+            {t('cap.landscape')}
           </button>
         </div>
-
-        <div className="btn-row">
-          <button
-            className={`dock-tab ${aspect === '9:16' ? 'active' : ''}`}
-            onClick={() => setAspect('9:16')}
-          >
-            9:16 (IG Story / TikTok)
-          </button>
-          <button
-            className={`dock-tab ${aspect === '16:9' ? 'active' : ''}`}
-            onClick={() => setAspect('16:9')}
-          >
-            16:9 (Wallpaper / X)
-          </button>
-          <button className="mini-btn" onClick={() => setPreviewUrl(onCapturePostcard(aspect))}>
-            <Camera size={13} /> ถ่ายมุมกล้องใหม่
-          </button>
-        </div>
-
-        {previewUrl && (
-          <div style={{ display: 'flex', justifyContent: 'center', background: 'rgba(0,0,0,0.4)', borderRadius: 10, padding: 10 }}>
-            <img
-              src={previewUrl}
-              alt="Postcard preview"
-              style={{
-                maxHeight: 300,
-                maxWidth: '100%',
-                borderRadius: 8,
-                border: '1px solid var(--line)',
-              }}
-            />
-          </div>
-        )}
-
-        {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
-
-        <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-          <a
-            href={previewUrl}
-            download={`${safeName}-postcard-${aspect.replace(':', 'x')}.png`}
-            className="pill-btn primary"
-            style={{ textDecoration: 'none', flex: 1, justifyContent: 'center' }}
-          >
-            <Download size={14} /> ดาวน์โหลดโปสการ์ด PNG
-          </a>
-
-          <button
-            className="pill-btn"
-            disabled={recording}
-            style={{ flex: 1, justifyContent: 'center' }}
-            onClick={async () => {
-              setRecording(true)
-              setProgress(0)
-              setError('')
-              try {
-                const blob = await onRecordReel((r) => setProgress(r))
-                const url = URL.createObjectURL(blob)
-                const a = document.createElement('a')
-                a.href = url
-                a.download = `${safeName}-reel-8s.webm`
-                document.body.appendChild(a)
-                a.click()
-                a.remove()
-                setTimeout(() => URL.revokeObjectURL(url), 5000)
-              } catch (e) {
-                setError(e instanceof Error ? e.message : String(e))
-              } finally {
-                setRecording(false)
-              }
-            }}
-          >
-            <Video size={14} /> {recording ? `กำลังอัดคลิป... ${Math.round(progress * 100)}%` : 'อัด Auto-Reel 8 วิ (WebM)'}
-          </button>
-        </div>
+        <button type="button" className="btn btn--ghost" onClick={() => setPreviewUrl(onCapturePostcard(aspect))}>
+          <Camera size={15} aria-hidden="true" /> {t('cap.retake')}
+        </button>
       </div>
-    </div>
+
+      {previewUrl ? (
+        <div className="box" style={{ display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.35)' }}>
+          <img
+            src={previewUrl}
+            alt={t('cap.preview')}
+            style={{ maxHeight: '18rem', maxWidth: '100%', borderRadius: 'var(--r-sm)' }}
+          />
+        </div>
+      ) : null}
+
+      {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+      <div className="grid-2">
+        <a
+          href={previewUrl}
+          download={`${safeName}-${aspect.replace(':', 'x')}.png`}
+          className="btn btn--primary btn--wrap"
+          aria-disabled={!previewUrl}
+        >
+          <Download size={16} aria-hidden="true" /> {t('cap.download')}
+        </a>
+        <button
+          type="button"
+          className="btn btn--wrap"
+          disabled={recording}
+          aria-busy={recording}
+          onClick={async () => {
+            setRecording(true)
+            setProgress(0)
+            setError('')
+            try {
+              const blob = await onRecordReel((r) => setProgress(r))
+              const url = URL.createObjectURL(blob)
+              const a = document.createElement('a')
+              a.href = url
+              a.download = `${safeName}-8s.webm`
+              document.body.appendChild(a)
+              a.click()
+              a.remove()
+              setTimeout(() => URL.revokeObjectURL(url), 5000)
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e))
+            } finally {
+              setRecording(false)
+            }
+          }}
+        >
+          <Video size={16} aria-hidden="true" />
+          {recording ? t('cap.recording', { n: Math.round(progress * 100) }) : t('cap.record')}
+        </button>
+      </div>
+    </Modal>
   )
 }
 
-/* ==================== EXPLORE SHOWCASE GALLERY MODAL ==================== */
-
-interface ExploreModalProps {
-  open: boolean
-  worlds: PublishedWorld[]
-  loading: boolean
-  sort: 'popular' | 'recent'
-  onChangeSort: (s: 'popular' | 'recent') => void
-  onClose: () => void
-  onVisitWorld: (slug: string) => void
-}
+/* ==================== Explore player islands ==================== */
 
 export function ExploreModal({
-  open,
   worlds,
   loading,
   sort,
   onChangeSort,
   onClose,
   onVisitWorld,
-}: ExploreModalProps) {
-  if (!open) return null
-
+}: {
+  worlds: PublishedWorld[]
+  loading: boolean
+  sort: 'popular' | 'recent'
+  onChangeSort: (s: 'popular' | 'recent') => void
+  onClose: () => void
+  onVisitWorld: (slug: string) => void
+}) {
+  const { t, lang } = usePrefs()
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card wide glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">EXPLORE THE SKY · PHASE 1 SHOWCASE</div>
-            <h2>เยี่ยมชมปราสาทลอยฟ้าจากผู้เล่น</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-
-        <div className="btn-row">
-          <button
-            className={`dock-tab ${sort === 'popular' ? 'active' : ''}`}
-            onClick={() => onChangeSort('popular')}
-          >
-            ยอดนิยม (Most Visited)
-          </button>
-          <button
-            className={`dock-tab ${sort === 'recent' ? 'active' : ''}`}
-            onClick={() => onChangeSort('recent')}
-          >
-            อัปเดตล่าสุด (Recent)
-          </button>
-        </div>
-
-        {loading ? (
-          <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)' }}>กำลังโหลดหมู่เกาะเหนือเมฆ...</div>
-        ) : worlds.length === 0 ? (
-          <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)' }}>ยังไม่มีเกาะสาธารณะ</div>
-        ) : (
-          <div className="gallery-grid">
-            {worlds.map((w) => {
-              const wm = WEATHER_PRESETS[w.weather] ?? WEATHER_PRESETS.moonlit
-              return (
-                <article key={w.id} className="world-card">
-                  <div
-                    className="world-thumb"
-                    style={
-                      w.thumbnail_data_url
-                        ? { backgroundImage: `linear-gradient(to top, rgba(7,11,22,0.85), transparent), url(${w.thumbnail_data_url})` }
-                        : {
-                            background: `linear-gradient(160deg, ${wm.skyMid}, ${wm.skyHorizon})`,
-                          }
-                    }
-                  >
-                    <span className="mode-badge" style={{ borderColor: 'rgba(242,194,123,0.45)', color: 'var(--warm)' }}>
-                      {wm.thaiLabel}
-                    </span>
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink)' }}>
-                      {w.stats?.maxAltitude ?? 1200} m
-                    </span>
-                  </div>
-                  <div className="world-card-body">
-                    <div style={{ fontFamily: 'var(--serif)', fontSize: 19, fontWeight: 500 }}>{w.title}</div>
-                    <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--muted)' }}>
-                      by @{w.owner_username} · {w.visit_count} visits
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-                      อาคาร {w.stats?.buildings ?? 0} · ของแต่ง {w.stats?.decorations ?? 0} · ตะเกียง {w.stats?.lanterns ?? 0}
-                    </div>
-                    <button
-                      className="pill-btn primary"
-                      style={{ marginTop: 6, justifyContent: 'center' }}
-                      onClick={() => {
-                        onClose()
-                        onVisitWorld(w.slug)
-                      }}
-                    >
-                      <Compass size={13} /> บินเข้าไปเยี่ยมชม →
-                    </button>
-                  </div>
-                </article>
-              )
-            })}
-          </div>
-        )}
+    <Modal title={t('explore.title')} wide onClose={onClose}>
+      <div className="seg" role="group" aria-label={t('explore.title')} style={{ alignSelf: 'flex-start' }}>
+        <button type="button" className="seg__item" aria-pressed={sort === 'popular'} onClick={() => onChangeSort('popular')}>
+          {t('explore.popular')}
+        </button>
+        <button type="button" className="seg__item" aria-pressed={sort === 'recent'} onClick={() => onChangeSort('recent')}>
+          {t('explore.recent')}
+        </button>
       </div>
-    </div>
+
+      {loading ? (
+        <div className="empty-state" role="status">
+          {t('common.loading')}
+        </div>
+      ) : worlds.length === 0 ? (
+        <div className="empty-state">{t('explore.empty')}</div>
+      ) : (
+        <div className="gallery">
+          {worlds.map((w) => {
+            const wm = WEATHER_PRESETS[w.weather] ?? WEATHER_PRESETS.moonlit
+            return (
+              <article key={w.id} className="card">
+                <div
+                  className="card__thumb"
+                  style={
+                    w.thumbnail_data_url
+                      ? { backgroundImage: `url(${w.thumbnail_data_url})` }
+                      : { backgroundColor: wm.skyMid }
+                  }
+                >
+                  <span className="chip" style={{ background: 'rgba(9,13,25,0.85)' }}>
+                    {weatherName(wm, lang)}
+                  </span>
+                  <span className="chip num" style={{ background: 'rgba(9,13,25,0.85)' }}>
+                    {t('common.meters', { n: w.stats?.maxAltitude ?? 1200 })}
+                  </span>
+                </div>
+                <div className="card__body">
+                  <h3 className="card__title">{w.title}</h3>
+                  <div className="field__hint">
+                    {t('common.by', { user: w.owner_username })} · {t('common.visits', { n: w.visit_count })}
+                  </div>
+                  <p className="card__text">
+                    {t('explore.stats', {
+                      b: w.stats?.buildings ?? 0,
+                      d: w.stats?.decorations ?? 0,
+                      l: w.stats?.lanterns ?? 0,
+                    })}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--block"
+                    onClick={() => {
+                      onClose()
+                      onVisitWorld(w.slug)
+                    }}
+                  >
+                    <Compass size={15} aria-hidden="true" /> {t('common.visit')}
+                  </button>
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </Modal>
   )
 }
 
-/* ==================== TEMPLATE PICKER MODAL ==================== */
+/* ==================== Start a new world ==================== */
 
-interface TemplateModalProps {
-  open: boolean
-  onClose: () => void
-  onPickTemplate: (id: TemplateId) => void
-}
-
-export function TemplateModal({ open, onClose, onPickTemplate }: TemplateModalProps) {
-  if (!open) return null
+export function TemplateModal({ onClose, onPickTemplate }: { onClose: () => void; onPickTemplate: (id: TemplateId) => void }) {
+  const { t, lang } = usePrefs()
+  const [chosen, setChosen] = useState<TemplateId | null>(null)
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">NEW SKY WORLD</div>
-            <h2>เลือกเกาะเริ่มต้นใหม่</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {Object.values(TEMPLATES).map((tpl) => (
-            <button
-              key={tpl.id}
-              className="dock-item"
-              style={{ width: '100%', padding: 12 }}
-              onClick={() => {
-                onPickTemplate(tpl.id)
-                onClose()
-              }}
-            >
-              <strong style={{ fontSize: 14 }}>{tpl.thaiName}</strong>
-              <span style={{ fontFamily: 'var(--thai)', fontSize: 12, color: 'var(--ink-soft)' }}>
-                {tpl.description}
-              </span>
-            </button>
-          ))}
-        </div>
+    <Modal title={t('tpl.title')} onClose={onClose}>
+      <div className="notice notice--brass">
+        <TriangleAlert size={16} className="text-brass" aria-hidden="true" />
+        <span>{t('tpl.warn')}</span>
       </div>
-    </div>
+      <div className="option-list">
+        {Object.values(TEMPLATES).map((tpl) => (
+          <button
+            key={tpl.id}
+            type="button"
+            className="option"
+            aria-pressed={chosen === tpl.id}
+            onClick={() => setChosen(tpl.id)}
+          >
+            <Sparkles size={18} className="text-brass" aria-hidden="true" />
+            <span>
+              <span className="option__title">{templateName(tpl, lang)}</span>
+              <br />
+              <span className="option__text">{templateDescription(tpl, lang)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <ConfirmButton
+        className="btn btn--primary btn--lg btn--block"
+        disabled={!chosen}
+        confirmText={t('tpl.confirm')}
+        onConfirm={() => {
+          if (!chosen) return
+          onPickTemplate(chosen)
+          onClose()
+        }}
+      >
+        {t('menu.newWorld')}
+      </ConfirmButton>
+    </Modal>
   )
 }
