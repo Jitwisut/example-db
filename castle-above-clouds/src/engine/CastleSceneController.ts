@@ -251,6 +251,10 @@ export class CastleSceneController {
     this.controls.addEventListener('start', () => this.interruptCamera())
 
     this.composer = new EffectComposer(this.renderer)
+    // The renderer's `antialias` flag does not apply to post-processing targets,
+    // so enable MSAA on them; otherwise every silhouette renders jagged.
+    this.composer.renderTarget1.samples = 4
+    this.composer.renderTarget2.samples = 4
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloom = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -261,7 +265,7 @@ export class CastleSceneController {
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
 
-    this.TEX = createTextures()
+    this.TEX = createTextures(this.renderer.capabilities.getMaxAnisotropy())
     this.mats = createMaterials(this.TEX)
     this.weather = new WeatherSystem(this.scene, this.renderer, this.bloom, this.mats, this.TEX)
     this.scene.add(this.singleRoot)
@@ -2272,19 +2276,23 @@ export class CastleSceneController {
     this.composer.render()
     this.updateLabels()
 
-    // Adaptive pixelRatio to keep framerate silky smooth
+    // Adaptive pixelRatio: stay at full display resolution for a crisp image and
+    // only step down when the frame rate is genuinely poor, never below 1.5x on
+    // high-density screens (1x screens simply stay at 1x).
     this.fpsAcc += dt
     this.fpsN++
     this.fpsT += dt
     if (this.fpsT > 3) {
       const fps = this.fpsN / this.fpsAcc
       this.fpsAcc = this.fpsN = this.fpsT = 0
-      if (fps < 36 && this.pixelRatio > 1) {
-        this.pixelRatio = Math.max(1, this.pixelRatio - 0.5)
+      const maxRatio = Math.min(window.devicePixelRatio || 1, 2)
+      const minRatio = Math.min(maxRatio, 1.5)
+      if (fps < 28 && this.pixelRatio > minRatio) {
+        this.pixelRatio = Math.max(minRatio, this.pixelRatio - 0.25)
         this.renderer.setPixelRatio(this.pixelRatio)
         this.composer.setPixelRatio(this.pixelRatio)
-      } else if (fps > 58 && this.pixelRatio < Math.min(window.devicePixelRatio || 1, 2)) {
-        this.pixelRatio = Math.min(Math.min(window.devicePixelRatio || 1, 2), this.pixelRatio + 0.25)
+      } else if (fps > 50 && this.pixelRatio < maxRatio) {
+        this.pixelRatio = Math.min(maxRatio, this.pixelRatio + 0.25)
         this.renderer.setPixelRatio(this.pixelRatio)
         this.composer.setPixelRatio(this.pixelRatio)
       }

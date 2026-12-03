@@ -68,7 +68,7 @@ export class BlitzSceneManager {
     const mainIsl = snap.islands[0] ?? { id: 1, radius: 6.2, seed: 303 }
     const r = Math.max(3.6, Math.min(7.0, (Number(mainIsl.radius) || 6.2) * 0.85))
     const seed = Number(mainIsl.seed) || 303
-    const rad = outline(r, seed, 24)
+    const rad = outline(r, seed, 72)
 
     g.add(mesh(islandBodyGeometry(r * 1.12, seed, rad), this.mats.rock, false, false))
     const cap = mesh(capShapeGeometry(rad), this.mats.grass, false, false)
@@ -113,7 +113,7 @@ export class BlitzSceneManager {
         const trunk = cyl(0.14, 0.2, 1.3, this.mats.wood, dx, dy + 0.65, dz, 6, false)
         const crownCol = d.kind === 'sakura_tree' ? '#f59abf' : d.kind === 'glow_tree' ? colHex : '#3f724d'
         const foliage = new THREE.Mesh(
-          d.kind === 'pine_tree' ? new THREE.ConeGeometry(0.85, 2.1, 7) : new THREE.SphereGeometry(0.85, 8, 7),
+          d.kind === 'pine_tree' ? new THREE.ConeGeometry(0.85, 2.1, 24) : new THREE.SphereGeometry(0.85, 24, 16),
           new THREE.MeshStandardMaterial({
             color: crownCol,
             emissive: d.kind === 'glow_tree' ? crownCol : '#000000',
@@ -133,7 +133,7 @@ export class BlitzSceneManager {
         g.add(wf)
       } else if (d.kind === 'airship' || d.kind === 'hot_air_balloon') {
         const orb = new THREE.Mesh(
-          new THREE.SphereGeometry(0.75, 10, 8),
+          new THREE.SphereGeometry(0.75, 24, 16),
           new THREE.MeshStandardMaterial({ color: colHex, roughness: 0.45, emissive: colHex, emissiveIntensity: 0.25 }),
         )
         orb.scale.set(d.kind === 'airship' ? 0.75 : 1, 0.9, d.kind === 'airship' ? 1.65 : 1)

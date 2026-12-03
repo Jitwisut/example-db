@@ -12,14 +12,14 @@ export function makeLanternMesh(
 ): { group: THREE.Group; glass: THREE.MeshBasicMaterial; halo: THREE.Sprite; core: THREE.Sprite } {
   const g = new THREE.Group()
   const glass = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false })
-  const body = mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.17, 8), glass, false, false)
+  const body = mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.17, 24), glass, false, false)
   g.add(body)
 
-  const cap = mesh(new THREE.ConeGeometry(0.12, 0.11, 8), mats.iron, true, false)
+  const cap = mesh(new THREE.ConeGeometry(0.12, 0.11, 24), mats.iron, true, false)
   cap.position.y = 0.14
   g.add(cap)
 
-  const foot = mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.035, 8), mats.iron, false, false)
+  const foot = mesh(new THREE.CylinderGeometry(0.095, 0.08, 0.035, 24), mats.iron, false, false)
   foot.position.y = -0.1
   g.add(foot)
 
@@ -32,7 +32,7 @@ export function makeLanternMesh(
     arm.position.set(0, 0.2, -0.11)
     g.add(arm)
   } else if (style === 'post') {
-    const p = mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.1, 8), mats.woodDark)
+    const p = mesh(new THREE.CylinderGeometry(0.035, 0.045, 1.1, 16), mats.woodDark)
     p.position.y = -0.65
     g.add(p)
   }
@@ -138,13 +138,13 @@ export class GuestLanternSystem {
 
       // Traditional floating sky paper lantern silhouette
       const paper = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.18, 0.44, 12),
+        new THREE.CylinderGeometry(0.24, 0.18, 0.44, 32),
         new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.35), toneMapped: false }),
       )
       g.add(paper)
 
       const rim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.18, 0.018, 6, 14),
+        new THREE.TorusGeometry(0.18, 0.018, 8, 36),
         new THREE.MeshBasicMaterial({ color: '#3b2416' }),
       )
       rim.rotation.x = Math.PI / 2

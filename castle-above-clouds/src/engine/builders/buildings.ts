@@ -103,7 +103,7 @@ function flowerBox(g: THREE.Group, mats: MaterialBundle, x: number, y: number, z
   holder.rotation.y = ry
   holder.add(fb)
   for (let i = 0; i < 4; i++) {
-    const f = mesh(new THREE.IcosahedronGeometry(0.055, 0), i % 2 ? mats.flower : mats.leaf, false)
+    const f = mesh(new THREE.IcosahedronGeometry(0.055, 2), i % 2 ? mats.flower : mats.leaf, false)
     f.position.set(-0.15 + i * 0.1, 0.08, 0)
     holder.add(f)
   }
@@ -135,7 +135,7 @@ function attachChimneySmoke(
     opacity: 0.22,
     depthWrite: false,
   })
-  const geo = new THREE.IcosahedronGeometry(0.14, 1)
+  const geo = new THREE.IcosahedronGeometry(0.14, 3)
   for (let i = 0; i < 5; i++) {
     const p = new THREE.Mesh(geo, smokeMat.clone())
     p.position.set(x, y + i * 0.4, z)
@@ -308,11 +308,11 @@ export function buildBuildingMesh(
     // Rotating dome + brass telescope
     const turret = new THREE.Group()
     turret.position.y = base + h + 0.22
-    const domeGeo = new THREE.SphereGeometry(r * 1.06, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.54)
+    const domeGeo = new THREE.SphereGeometry(r * 1.06, 56, 24, 0, Math.PI * 2, 0, Math.PI * 0.54)
     const dome = mesh(domeGeo, roofMat, !ctx.isGhost, true)
     turret.add(dome)
     // Brass meridian arch + telescope barrel sticking out
-    const slitArc = mesh(new THREE.TorusGeometry(r * 1.07, 0.06, 8, 24, Math.PI), mats.brass, false, false)
+    const slitArc = mesh(new THREE.TorusGeometry(r * 1.07, 0.06, 10, 48, Math.PI), mats.brass, false, false)
     turret.add(slitArc)
     const scope = new THREE.Group()
     scope.position.set(0, r * 0.42, r * 0.35)
@@ -320,7 +320,7 @@ export function buildBuildingMesh(
     scope.add(cyl(0.11, 0.16, 1.55, mats.brass, 0, 0.4, 0.45, 14))
     scope.add(cyl(0.13, 0.13, 0.08, mats.iron, 0, 1.15, 0.45, 14))
     const lens = mesh(
-      new THREE.CircleGeometry(0.1, 14),
+      new THREE.CircleGeometry(0.1, 28),
       new THREE.MeshBasicMaterial({ color: '#7be8ff', toneMapped: false }),
       false,
       false,
@@ -490,7 +490,7 @@ export function buildBuildingMesh(
     g.add(aw)
     for (let i = 0; i < 5; i++) g.add(box(0.3, 0.22, 0.3, mats.wood, -0.6 + i * 0.3, 0.86, -0.05 + (i % 2) * 0.08))
     for (let i = 0; i < 3; i++) {
-      const fruit = mesh(new THREE.IcosahedronGeometry(0.08, 1), i === 1 ? mats.leaf : mats.flower)
+      const fruit = mesh(new THREE.IcosahedronGeometry(0.08, 3), i === 1 ? mats.leaf : mats.flower)
       fruit.position.set(-0.5 + i * 0.5, 1.02, 0.02)
       g.add(fruit)
     }

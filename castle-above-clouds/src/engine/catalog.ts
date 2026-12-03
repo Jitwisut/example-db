@@ -210,7 +210,7 @@ export const CASTLE_DECOR_CATALOG: CatalogItem[] = [
     defaultColor: 'cyan',
     defaultScale: 1.0,
     footprint: 1.25,
-    description: 'บ่อน้ำพุหินแปดเหลี่ยมพร้อมละอองน้ำพุ่งเรืองแสง',
+    description: 'บ่อน้ำพุหินทรงกลมพร้อมละอองน้ำพุ่งเรืองแสง',
   },
   {
     category: 'decoration',

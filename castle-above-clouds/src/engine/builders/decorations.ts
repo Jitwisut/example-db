@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { DecorationRow } from '../../sql/types'
 import { lightColor } from '../colors'
-import { box, cone, cyl, marker, mesh } from '../geometry'
+import { box, cone, cyl, marker, mesh, pebbleGeometry } from '../geometry'
 import type { MaterialBundle } from '../materials'
 import { mulberry32 } from '../noise'
 import type { TextureBundle } from '../textures'
@@ -35,12 +35,12 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     // Upper spring pool + rocky rim
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 1.4 - Math.PI * 0.7
-      const rock = mesh(new THREE.DodecahedronGeometry(0.32 + rnd() * 0.16, 0), mats.stoneDark)
+      const rock = mesh(pebbleGeometry(0.32 + rnd() * 0.16, i * 1.7 + 0.4), mats.stoneDark)
       rock.position.set(Math.sin(a) * 0.95, 0.18, Math.cos(a) * 0.65 - 0.55)
       rock.scale.set(1.2, 0.85, 1)
       g.add(rock)
     }
-    const pool = mesh(new THREE.CircleGeometry(0.85, 20), mats.water, false, false)
+    const pool = mesh(new THREE.CircleGeometry(0.85, 48), mats.water, false, false)
     pool.rotation.x = -Math.PI / 2
     pool.position.set(0, 0.08, -0.35)
     g.add(pool)
@@ -137,7 +137,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       [-0.2, 2.08, 0.48, 0.56],
     ]
     for (const [x, y, z, r] of puffs) {
-      const c = mesh(new THREE.IcosahedronGeometry(r, 1), blossomMat, !ctx.isGhost, true)
+      const c = mesh(new THREE.IcosahedronGeometry(r, 5), blossomMat, !ctx.isGhost, true)
       c.position.set(x, y, z)
       c.scale.set(1.15, 0.78, 1.1)
       g.add(c)
@@ -186,7 +186,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       [0.1, 1.9, -0.45, 0.5],
     ]
     for (const [x, y, z, r] of clusters) {
-      const m = mesh(new THREE.IcosahedronGeometry(r, 1), glowLeafMat, !ctx.isGhost, false)
+      const m = mesh(new THREE.IcosahedronGeometry(r, 5), glowLeafMat, !ctx.isGhost, false)
       m.position.set(x, y, z)
       g.add(m)
     }
@@ -219,7 +219,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       opacity: 0.9,
     })
     // Mossy stone pedestal
-    g.add(mesh(new THREE.CylinderGeometry(0.62, 0.78, 0.28, 7), mats.stoneDark, !ctx.isGhost, true))
+    g.add(mesh(new THREE.CylinderGeometry(0.62, 0.78, 0.28, 40), mats.stoneDark, !ctx.isGhost, true))
     const floatGroup = new THREE.Group()
     floatGroup.position.y = 0.95
     const shards: [number, number, number, number, number, number][] = [
@@ -256,8 +256,8 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     marker(g, 'anchor', 0, 2.2, 0)
   } else if (kind === 'flower_garden') {
     // Low stone border + clear pond + blooming flower beds
-    g.add(mesh(new THREE.TorusGeometry(0.95, 0.12, 6, 18), mats.stone, !ctx.isGhost, true).rotateX(Math.PI / 2))
-    const pond = mesh(new THREE.CircleGeometry(0.88, 18), mats.water, false, false)
+    g.add(mesh(new THREE.TorusGeometry(0.95, 0.12, 14, 56), mats.stone, !ctx.isGhost, true).rotateX(Math.PI / 2))
+    const pond = mesh(new THREE.CircleGeometry(0.88, 56), mats.water, false, false)
     pond.rotation.x = -Math.PI / 2
     pond.position.y = 0.07
     g.add(pond)
@@ -267,7 +267,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       const a = (i / 12) * Math.PI * 2
       const r = 0.95 + (i % 2) * 0.18
       const fMat = new THREE.MeshStandardMaterial({ color: bloomHexes[i % bloomHexes.length], roughness: 0.7 })
-      const fl = mesh(new THREE.IcosahedronGeometry(0.11, 0), fMat, false, false)
+      const fl = mesh(new THREE.IcosahedronGeometry(0.11, 3), fMat, false, false)
       fl.position.set(Math.cos(a) * r, 0.2, Math.sin(a) * r)
       g.add(fl)
     }
@@ -283,7 +283,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     const flagMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.7, side: THREE.DoubleSide })
     g.add(cyl(0.08, 0.12, 0.25, mats.stone, 0, 0.12, 0, 8))
     g.add(cyl(0.04, 0.05, 3.4, mats.iron, 0, 1.7, 0, 8))
-    const finial = mesh(new THREE.SphereGeometry(0.1, 10, 8), mats.brass, false, false)
+    const finial = mesh(new THREE.SphereGeometry(0.1, 24, 16), mats.brass, false, false)
     finial.position.set(0, 3.45, 0)
     g.add(finial)
     const bannerGeo = new THREE.PlaneGeometry(0.75, 1.65, 4, 10)
@@ -309,7 +309,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     g.add(cyl(0.08, 0.12, 1.0, mats.iron, 0, 0.65, 0, 8))
     g.add(cyl(0.36, 0.2, 0.28, mats.iron, 0, 1.2, 0, 10))
     const flameMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
-    const flame = mesh(new THREE.ConeGeometry(0.22, 0.56, 8), flameMat, false, false)
+    const flame = mesh(new THREE.ConeGeometry(0.22, 0.56, 24), flameMat, false, false)
     flame.position.y = 1.56
     g.add(flame)
     const halo = new THREE.Sprite(
@@ -336,12 +336,12 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       g.add(box(0.45, 2.2, 0.5, mats.stone, s * 1.05, 1.1, 0))
       g.add(box(0.56, 0.2, 0.6, mats.stoneDark, s * 1.05, 2.2, 0))
     }
-    const arch = mesh(new THREE.TorusGeometry(1.05, 0.22, 8, 20, Math.PI), mats.stone, !ctx.isGhost, true)
+    const arch = mesh(new THREE.TorusGeometry(1.05, 0.22, 16, 48, Math.PI), mats.stone, !ctx.isGhost, true)
     arch.position.y = 2.15
     g.add(arch)
     // Hanging warm lamp under keystone
     const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffb35c'
-    const lamp = mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), false, false)
+    const lamp = mesh(new THREE.SphereGeometry(0.14, 24, 16), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), false, false)
     lamp.position.y = 2.85
     g.add(lamp)
     const halo = new THREE.Sprite(
@@ -363,7 +363,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     g.add(box(1.1, 0.3, 1.1, mats.stoneDark, 0, 0.15, 0))
     g.add(box(0.78, 0.9, 0.78, mats.stone, 0, 0.75, 0))
     g.add(cyl(0.24, 0.32, 1.1, mats.stone, 0, 1.75, 0, 10))
-    const head = mesh(new THREE.IcosahedronGeometry(0.24, 1), mats.stone, !ctx.isGhost, true)
+    const head = mesh(new THREE.IcosahedronGeometry(0.24, 4), mats.stone, !ctx.isGhost, true)
     head.position.set(0, 2.52, 0)
     g.add(head)
     // Stylized wings + glowing orb held aloft
@@ -387,11 +387,11 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     marker(g, 'anchor', 0, 3.5, 0)
   } else if (kind === 'magic_fountain') {
     const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#5be4ff'
-    // Octagonal stone basin
-    const basin = mesh(new THREE.CylinderGeometry(1.18, 1.28, 0.38, 8), mats.stone, !ctx.isGhost, true)
+    // Round stone basin
+    const basin = mesh(new THREE.CylinderGeometry(1.18, 1.28, 0.38, 56), mats.stone, !ctx.isGhost, true)
     basin.position.set(0, 0.19, 0)
     g.add(basin)
-    const waterDisc = mesh(new THREE.CircleGeometry(1.04, 16), mats.water, false, false)
+    const waterDisc = mesh(new THREE.CircleGeometry(1.04, 56), mats.water, false, false)
     waterDisc.rotation.x = -Math.PI / 2
     waterDisc.position.y = 0.39
     g.add(waterDisc)
@@ -465,12 +465,12 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     const hullMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.68 })
     const ship = new THREE.Group()
     // Dirigible balloon
-    const envGeo = new THREE.SphereGeometry(0.95, 22, 16)
+    const envGeo = new THREE.SphereGeometry(0.95, 48, 28)
     envGeo.scale(1.0, 0.86, 2.15)
     ship.add(mesh(envGeo, hullMat, !ctx.isGhost, true))
     // Brass bands
     for (const z of [-0.75, 0, 0.75]) {
-      const band = mesh(new THREE.TorusGeometry(z === 0 ? 0.94 : 0.82, 0.035, 8, 24), mats.brass, false, false)
+      const band = mesh(new THREE.TorusGeometry(z === 0 ? 0.94 : 0.82, 0.035, 10, 56), mats.brass, false, false)
       band.position.z = z
       ship.add(band)
     }
@@ -523,7 +523,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       emissiveIntensity: 0.35,
       roughness: 0.65,
     })
-    const env = mesh(new THREE.SphereGeometry(0.92, 18, 14), envMat, !ctx.isGhost, true)
+    const env = mesh(new THREE.SphereGeometry(0.92, 44, 28), envMat, !ctx.isGhost, true)
     env.scale.set(1, 1.18, 1)
     env.position.y = 1.4
     balloon.add(env)
@@ -602,7 +602,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     const dragon = new THREE.Group()
 
     // Sculpted horned head + glowing eyes
-    const head = mesh(new THREE.ConeGeometry(0.32, 0.95, 6), bodyMat, !ctx.isGhost, false)
+    const head = mesh(new THREE.ConeGeometry(0.32, 0.95, 24), bodyMat, !ctx.isGhost, false)
     head.rotation.x = Math.PI / 2
     head.position.set(0, 0.08, 1.35)
     dragon.add(head)
@@ -853,7 +853,7 @@ export function buildChampionCrownMesh(rank: number, TEX: TextureBundle): THREE.
   const hex = rank === 1 ? '#ffd85c' : rank === 2 ? '#d6e4ff' : '#f0a668'
   const crownMat = new THREE.MeshBasicMaterial({ color: hex, toneMapped: false })
 
-  const band = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.11, 8, 28), crownMat)
+  const band = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.11, 14, 64), crownMat)
   band.rotation.x = Math.PI / 2
   g.add(band)
 

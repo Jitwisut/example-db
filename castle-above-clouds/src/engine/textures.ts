@@ -1,5 +1,7 @@
 import * as THREE from 'three'
-import { fbm, hash3, mulberry32, noise3 } from './noise'
+import { fbm, hash3, mulberry32, tileFbm, tileNoise } from './noise'
+
+let maxAniso = 4
 
 function canvasTex(
   size: number,
@@ -14,7 +16,7 @@ function canvasTex(
   if (srgb) t.colorSpace = THREE.SRGBColorSpace
   t.wrapS = t.wrapT = THREE.RepeatWrapping
   t.repeat.set(repeat, repeat)
-  t.anisotropy = 4
+  t.anisotropy = maxAniso
   return t
 }
 
@@ -55,11 +57,13 @@ export interface TextureBundle {
   dispose: () => void
 }
 
-export function createTextures(): TextureBundle {
+export function createTextures(anisotropy = 4): TextureBundle {
+  // Sharper surfaces at grazing angles (roofs, walls seen edge-on).
+  maxAniso = Math.max(1, Math.min(16, anisotropy))
   const plaster = canvasTex(256, (g, s) =>
     pixels(g, s, (x, y) => {
-      const n = fbm(x / 34, y / 34, 0, 3, 4)
-      const f = noise3(x / 3, y / 3, 1, 9)
+      const n = tileFbm((x * 8) / s, (y * 8) / s, 0, 3, 4, 8, 8)
+      const f = tileNoise((x * 85) / s, (y * 85) / s, 1, 9, 85, 85)
       const v = 222 + (n - 0.5) * 34 + (f - 0.5) * 10
       return [v + 6, v + 2, v - 6]
     }),
@@ -67,28 +71,36 @@ export function createTextures(): TextureBundle {
 
   const stone = canvasTex(256, (g, s) =>
     pixels(g, s, (x, y) => {
-      const row = Math.floor(y / 32)
-      const off = (row % 2) * 24
-      const col = Math.floor((x + off) / 48)
-      const bx = (x + off) % 48
-      const by = y % 32
-      if (bx < 2 || by < 2) return [96, 88, 78]
+      // Block grid divides the tile evenly so the pattern repeats without a seam.
+      const bw = s / 5
+      const bh = s / 8
+      const row = Math.floor(y / bh)
+      const off = (row % 2) * (bw / 2)
+      const col = Math.floor((x + off) / bw) % 5
+      const bx = (x + off) % bw
+      const by = y % bh
+      // No dark mortar lines: blocks read through tone variation and a soft bevel.
+      const edge = Math.min(bx, bw - 1 - bx, by, bh - 1 - by)
+      const bevel = 0.94 + 0.06 * Math.min(1, edge / 5)
       const tone = hash3(row, col, 0, 5)
-      const n = fbm(x / 12, y / 12, row, 7, 3)
-      const v = 150 + tone * 45 + (n - 0.5) * 40
+      const n = tileFbm((x * 21) / s, (y * 21) / s, row, 7, 3, 21, 21)
+      const v = (150 + tone * 45 + (n - 0.5) * 34) * bevel
       return [v + 8, v, v - 14]
     }),
   )
 
   const roof = canvasTex(256, (g, s) =>
     pixels(g, s, (x, y) => {
+      // Shingle grid divides the tile evenly so it repeats seamlessly; the shading
+      // is a soft gradient per shingle with no hard dark line between rows.
+      const sw = s / 12
       const row = Math.floor(y / 16)
-      const off = (row % 2) * 10
-      const bx = ((x + off) % 20) / 20
+      const off = (row % 2) * (sw / 2)
+      const bx = ((x + off) % sw) / sw
       const by = (y % 16) / 16
-      const scallop = Math.pow(by, 1.4) * (1 - Math.pow(Math.abs(bx - 0.5) * 2, 3) * 0.35)
-      const tone = hash3(row, Math.floor((x + off) / 20), 2, 11)
-      const v = 120 + scallop * 110 + tone * 26 - (by > 0.9 ? 60 : 0)
+      const scallop = Math.pow(by, 1.2) * (1 - Math.pow(Math.abs(bx - 0.5) * 2, 4) * 0.18)
+      const tone = hash3(row, Math.floor((x + off) / sw) % 12, 2, 11)
+      const v = 138 + scallop * 82 + tone * 22
       return [v, v, v]
     }),
   )
@@ -96,8 +108,9 @@ export function createTextures(): TextureBundle {
   const wood = canvasTex(256, (g, s) =>
     pixels(g, s, (x, y) => {
       const plank = Math.floor(y / 32)
-      const grain = Math.sin(x / 5 + fbm(x / 60, y / 8, plank, 21, 3) * 9) * 0.5 + 0.5
-      const v = 120 + grain * 38 + hash3(plank, 0, 0, 4) * 30 - (y % 32 < 1 ? 50 : 0)
+      // Grain period divides the tile; planks are separated by tone only (no dark seam).
+      const grain = Math.sin((x / s) * Math.PI * 16 + tileFbm((x * 4) / s, (y * 32) / s, plank, 21, 3, 4, 32) * 9) * 0.5 + 0.5
+      const v = 122 + grain * 34 + hash3(plank, 0, 0, 4) * 30
       return [v + 38, v + 6, v - 30]
     }),
   )
@@ -106,8 +119,8 @@ export function createTextures(): TextureBundle {
     256,
     (g, s) =>
       pixels(g, s, (x, y) => {
-        const n = fbm(x / 22, y / 22, 0, 31, 4)
-        const f = noise3(x / 2.5, y / 2.5, 0, 33)
+        const n = tileFbm((x * 12) / s, (y * 12) / s, 0, 31, 4, 12, 12)
+        const f = tileNoise((x * 102) / s, (y * 102) / s, 0, 33, 102, 102)
         const v = 0.65 + n * 0.5 + (f - 0.5) * 0.25
         return [74 * v, 104 * v, 58 * v]
       }),
@@ -118,26 +131,26 @@ export function createTextures(): TextureBundle {
     256,
     (g, s) =>
       pixels(g, s, (x, y) => {
-        const n = fbm(x / 18, y / 18, 0, 41, 5)
-        const c = noise3(x / 4, y / 4, 0, 43)
+        const n = tileFbm((x * 14) / s, (y * 14) / s, 0, 41, 5, 14, 14)
+        const c = tileNoise((x * 64) / s, (y * 64) / s, 0, 43, 64, 64)
         const v = 110 + n * 120 + (c - 0.5) * 40
         return [v, v * 0.98, v * 0.95]
       }),
     { srgb: true, repeat: 2 },
   )
 
-  const windowTex = canvasTex(64, (g, s) => {
-    const grad = g.createRadialGradient(s / 2, s * 0.55, 2, s / 2, s / 2, s * 0.7)
-    grad.addColorStop(0, '#ffffff')
-    grad.addColorStop(1, '#b7a28a')
+  // Warm glowing pane: no dark frame or mullions, just a soft light cross so it
+  // still reads as a window.
+  const windowTex = canvasTex(128, (g, s) => {
+    const grad = g.createRadialGradient(s / 2, s * 0.55, 2, s / 2, s / 2, s * 0.72)
+    grad.addColorStop(0, '#fffaf0')
+    grad.addColorStop(0.6, '#f3dcb8')
+    grad.addColorStop(1, '#d9b98f')
     g.fillStyle = grad
     g.fillRect(0, 0, s, s)
-    g.fillStyle = '#2a1a10'
-    g.fillRect(s / 2 - 2, 0, 4, s)
-    g.fillRect(0, s * 0.45, s, 4)
-    g.strokeStyle = '#2a1a10'
-    g.lineWidth = 6
-    g.strokeRect(0, 0, s, s)
+    g.fillStyle = 'rgba(214, 178, 132, 0.55)'
+    g.fillRect(s / 2 - 2.5, 0, 5, s)
+    g.fillRect(0, s * 0.45 - 2.5, s, 5)
   })
 
   const awning = canvasTex(128, (g, s) => {
@@ -192,7 +205,7 @@ export function createTextures(): TextureBundle {
     128,
     (g, s) =>
       pixels(g, s, (x, y) => {
-        const streak = fbm(x / 10, y / 34, 0, 81, 3)
+        const streak = tileFbm((x * 13) / s, (y * 4) / s, 0, 81, 3, 13, 4)
         const foam = streak > 0.64 ? 75 : 0
         return [80 + streak * 70 + foam, 175 + streak * 55 + foam, 225 + streak * 30]
       }),
@@ -203,7 +216,7 @@ export function createTextures(): TextureBundle {
     128,
     (g, s) =>
       pixels(g, s, (x, y) => {
-        const n = fbm(x / 18, y / 18, 0, 91, 3)
+        const n = tileFbm((x * 7) / s, (y * 7) / s, 0, 91, 3, 7, 7)
         const v = 224 + n * 28
         return [v * 0.95, v * 0.98, v]
       }),
