@@ -1,8 +1,13 @@
-import { Flame, Lightbulb, Move, RotateCw, Trash2, UserPlus, X } from 'lucide-react'
+import { ExternalLink, Flame, Lightbulb, LightbulbOff, Link2, Move, RotateCw, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { isItemUnlocked } from '../domain/cosmetics'
+import { findCatalogItem } from '../engine/catalog'
 import { COLOR_PALETTE, ROOF_PALETTE, lightColor } from '../engine/colors'
+import { catalogName, dateText } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { EntitySelection, GuestLantern, WorldSnapshot } from '../sql/types'
+import { ConfirmButton, Field, PanelHead, Swatches } from './kit'
 
 interface InspectorPopoverProps {
   selection: EntitySelection | null
@@ -26,39 +31,41 @@ interface InspectorPopoverProps {
   onUpdateIsland: (id: number, patch: { name?: string; altitude?: number; radius?: number }) => void
   onDeleteEntity: (sel: EntitySelection) => void
   onDeleteGuestLantern: (lanternId: string) => void
+  onAddBuildingPin?: (buildingId: number, label: string, url: string) => void
+  onDeleteBuildingPin?: (pinId: number) => void
 }
 
 export function InspectorPopover(props: InspectorPopoverProps) {
   const { selection, guestLantern, snapshot, readOnly } = props
+  const { t, lang } = usePrefs()
   const [resName, setResName] = useState('')
-  const [resJob, setResJob] = useState('stargazer')
+  const [resJob, setResJob] = useState('')
+  const [pinLabel, setPinLabel] = useState('')
+  const [pinUrl, setPinUrl] = useState('')
+  const [pinErr, setPinErr] = useState('')
+
+  const lightOptions = COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))
 
   if (guestLantern) {
     const hex = lightColor(guestLantern.color).hex
     return (
-      <aside className="inspector-card glass-strong">
-        <div className="inspector-head">
-          <div>
-            <div className="inspector-kicker" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <i className="sw" style={{ '--c': hex } as React.CSSProperties} /> GUEST LANTERN
-            </div>
-            <h3 className="inspector-title">{guestLantern.author_name}</h3>
-          </div>
-          <button className="mini-btn" onClick={props.onClose} aria-label="Close">
-            <X size={14} />
-          </button>
-        </div>
-        <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65, color: 'var(--ink)' }}>
-          “{guestLantern.message}”
-        </p>
-        <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
-          {new Date(guestLantern.created_at).toLocaleString('th-TH')}
-        </div>
-        {props.canDeleteGuestLantern && (
-          <button className="mini-btn danger" onClick={() => props.onDeleteGuestLantern(guestLantern.id)}>
-            <Trash2 size={13} /> ลบโคมเยี่ยมเยียนนี้
-          </button>
-        )}
+      <aside className="inspector panel" aria-label={t('insp.guestLantern')}>
+        <PanelHead
+          eyebrow={
+            <>
+              <i className="sw" style={{ '--c': hex } as React.CSSProperties} aria-hidden="true" /> {t('insp.guestLantern')}
+            </>
+          }
+          title={guestLantern.author_name}
+          onClose={props.onClose}
+        />
+        <blockquote className="quote">“{guestLantern.message}”</blockquote>
+        <div className="field__hint">{dateText(guestLantern.created_at, lang, true)}</div>
+        {props.canDeleteGuestLantern ? (
+          <ConfirmButton className="btn btn--danger btn--block" onConfirm={() => props.onDeleteGuestLantern(guestLantern.id)}>
+            <Trash2 size={15} aria-hidden="true" /> {t('insp.removeGuest')}
+          </ConfirmButton>
+        ) : null}
       </aside>
     )
   }
@@ -70,115 +77,216 @@ export function InspectorPopover(props: InspectorPopoverProps) {
     if (!b) return null
     const residents = snapshot.residents.filter((r) => r.building_id === b.id)
     const lanterns = snapshot.lanterns.filter((l) => l.building_id === b.id)
+    const pins = (snapshot.pins ?? []).filter((p) => p.building_id === b.id)
+    const cat = findCatalogItem('building', b.type)
+    const roofOptions = ROOF_PALETTE.map((c) => ({
+      id: c.id,
+      hex: c.hex,
+      name: t(`roof.${c.id}` as TKey),
+      locked: !isItemUnlocked(c.lockedKey, props.unlockedItems),
+    }))
 
     return (
-      <aside className="inspector-card glass-strong">
-        <div className="inspector-head">
-          <div>
-            <div className="inspector-kicker">
-              BUILDINGS · #{b.id} · {b.type.toUpperCase()}
-            </div>
-            <h3 className="inspector-title">{b.name}</h3>
-          </div>
-          <button className="mini-btn" onClick={props.onClose} aria-label="Close">
-            <X size={14} />
-          </button>
-        </div>
-
-        {!readOnly && (
+      <aside className="inspector panel" aria-label={t('insp.building', { id: b.id })}>
+        <PanelHead
+          eyebrow={`${t('insp.building', { id: b.id })}${cat ? ` · ${catalogName(cat, lang)}` : ''}`}
+          title={b.name}
+          onClose={props.onClose}
+        />
+        {!readOnly ? (
           <>
-            <div>
-              <label className="field-label">ชื่ออาคาร</label>
-              <input
-                className="text-input"
-                defaultValue={b.name}
-                key={`bname-${b.id}-${b.name}`}
-                onBlur={(e) => {
-                  const v = e.target.value.trim()
-                  if (v && v !== b.name) props.onRenameBuilding(b.id, v)
-                }}
-              />
-            </div>
-
-            <div className="btn-row">
-              <button className="mini-btn" onClick={() => props.onStartMove(selection)}>
-                <Move size={13} /> ย้ายตำแหน่ง
-              </button>
-              <button className="mini-btn" onClick={() => props.onRotateEntity(selection, Math.PI / 6)}>
-                <RotateCw size={13} /> หมุน 30°
-              </button>
-              <button
-                className="mini-btn"
-                onClick={() => props.onToggleBuildingOccupied(b.id, b.occupied ? 0 : 1)}
-              >
-                <Lightbulb size={13} /> {b.occupied ? 'ปิดไฟหน้าต่าง' : 'เปิดไฟหน้าต่าง'}
-              </button>
-            </div>
-
-            <div>
-              <label className="field-label">สีหลังคา ({b.roof_color})</label>
-              <div className="swatch-row">
-                {ROOF_PALETTE.map((c) => {
-                  const unlocked = isItemUnlocked(c.lockedKey, props.unlockedItems)
-                  return (
-                    <button
-                      key={c.id}
-                      className={`swatch-btn ${b.roof_color === c.id ? 'active' : ''}`}
-                      style={{ '--c': c.hex, opacity: unlocked ? 1 : 0.38 } as React.CSSProperties}
-                      title={unlocked ? c.label : `${c.label} (ปลดล็อกในร้าน Stardust)`}
-                      onClick={() => (unlocked ? props.onChangeBuildingRoof(b.id, c.id) : props.onOpenShop())}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="field-label">ตะเกียงประจำอาคาร ({lanterns.length})</label>
-              <button className="mini-btn" onClick={() => props.onAddBuildingLantern(b.id, 'warm')}>
-                <Flame size={13} /> แขวนตะเกียงเพิ่มบนตึกนี้
-              </button>
-            </div>
-
-            <div>
-              <label className="field-label">ผู้อยู่อาศัย ({residents.length} คน = หน้าต่างสว่าง)</label>
-              {residents.length > 0 && (
-                <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginBottom: 6 }}>
-                  {residents.map((r) => `${r.name} (${r.occupation})`).join(', ')}
-                </div>
-              )}
-              <div style={{ display: 'flex', gap: 4 }}>
+            <Field label={t('insp.buildingName')}>
+              {(id) => (
                 <input
-                  className="text-input"
-                  placeholder="ชื่อชาวเมือง..."
+                  id={id}
+                  className="input"
+                  defaultValue={b.name}
+                  key={`bname-${b.id}-${b.name}`}
+                  maxLength={40}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim()
+                    if (v && v !== b.name) props.onRenameBuilding(b.id, v)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              )}
+            </Field>
+
+            <div className="grid-2">
+              <button type="button" className="btn" onClick={() => props.onStartMove(selection)}>
+                <Move size={15} aria-hidden="true" /> {t('insp.move')}
+              </button>
+              <button type="button" className="btn" onClick={() => props.onRotateEntity(selection, Math.PI / 6)}>
+                <RotateCw size={15} aria-hidden="true" /> {t('insp.rotate')}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn btn--block"
+              aria-pressed={Boolean(b.occupied)}
+              onClick={() => props.onToggleBuildingOccupied(b.id, b.occupied ? 0 : 1)}
+            >
+              {b.occupied ? <LightbulbOff size={15} aria-hidden="true" /> : <Lightbulb size={15} aria-hidden="true" />}
+              {b.occupied ? t('insp.windowsOff') : t('insp.windowsOn')}
+            </button>
+
+            <Swatches
+              label={t('insp.roof')}
+              options={roofOptions}
+              value={b.roof_color}
+              onChange={(c) => props.onChangeBuildingRoof(b.id, c)}
+              onLocked={props.onOpenShop}
+              lockedHint={t('dock.locked')}
+            />
+
+            <hr className="divider" />
+
+            <div className="row-between">
+              <span className="field__label">{t('insp.lanterns', { n: lanterns.length })}</span>
+              <button type="button" className="btn btn--sm" onClick={() => props.onAddBuildingLantern(b.id, 'warm')}>
+                <Flame size={14} aria-hidden="true" /> {t('insp.addLantern')}
+              </button>
+            </div>
+
+            <div className="stack-sm">
+              <span className="field__label">{t('insp.residents', { n: residents.length })}</span>
+              <span className="field__hint">{t('insp.residentsHint')}</span>
+              {residents.length > 0 ? (
+                <ul className="stack-sm" style={{ margin: 0, paddingLeft: '1.1rem', fontSize: 'var(--fs-sm)', color: 'var(--ink-2)' }}>
+                  {residents.map((r) => (
+                    <li key={r.id}>
+                      {r.name} <span className="muted">· {r.occupation}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <form
+                className="stack-sm"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (!resName.trim()) return
+                  props.onAddResident(b.id, resName.trim(), resJob.trim())
+                  setResName('')
+                }}
+              >
+                <input
+                  className="input"
+                  placeholder={t('insp.residentName')}
+                  aria-label={t('insp.residentName')}
                   value={resName}
+                  maxLength={32}
                   onChange={(e) => setResName(e.target.value)}
                 />
-                <button
-                  className="mini-btn"
-                  onClick={() => {
-                    if (!resName.trim()) return
-                    props.onAddResident(b.id, resName.trim(), resJob)
-                    setResName('')
-                  }}
-                >
-                  <UserPlus size={13} />
-                </button>
-              </div>
-              <input
-                className="text-input"
-                style={{ marginTop: 4, fontSize: 11 }}
-                placeholder="อาชีพ (เช่น astronomer, baker)"
-                value={resJob}
-                onChange={(e) => setResJob(e.target.value)}
-              />
+                <div className="field__row">
+                  <input
+                    className="input"
+                    placeholder={t('insp.residentJobPh')}
+                    aria-label={t('insp.residentJob')}
+                    value={resJob}
+                    maxLength={32}
+                    onChange={(e) => setResJob(e.target.value)}
+                  />
+                  <button type="submit" className="btn" disabled={!resName.trim()}>
+                    <UserPlus size={15} aria-hidden="true" />
+                    <span className="sr-only">{t('insp.addResident')}</span>
+                  </button>
+                </div>
+              </form>
             </div>
 
-            <button className="mini-btn danger" onClick={() => props.onDeleteEntity(selection)}>
-              <Trash2 size={13} /> รื้ออาคารนี้
-            </button>
+            <hr className="divider" />
+
+            {props.onAddBuildingPin ? (
+              <div className="stack-sm">
+                <span className="field__label">
+                  <Link2 size={13} aria-hidden="true" style={{ verticalAlign: '-0.12rem' }} />{' '}
+                  {lang === 'th' ? `3D Link-in-Bio (${pins.length})` : `3D Link-in-Bio (${pins.length})`}
+                </span>
+                {pins.length > 0 ? (
+                  <div className="stack-sm">
+                    {pins.map((p) => (
+                      <div key={p.id} className="row-between" style={{ fontSize: 'var(--fs-sm)' }}>
+                        <a href={p.url} target="_blank" rel="noopener noreferrer" className="row" style={{ gap: '0.3rem', color: 'var(--sky)' }}>
+                          <ExternalLink size={12} aria-hidden="true" /> {p.label}
+                        </a>
+                        {props.onDeleteBuildingPin ? (
+                          <button type="button" className="btn btn--sm btn--ghost" onClick={() => props.onDeleteBuildingPin?.(p.id)}>
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <form
+                  className="stack-sm"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const cleanLabel = pinLabel.trim()
+                    const cleanUrl = pinUrl.trim()
+                    if (!cleanLabel || !cleanUrl) return
+                    if (!/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+                      setPinErr(lang === 'th' ? 'กรุณาใช้ลิงก์ที่ขึ้นต้นด้วย https://' : 'Links must start with https://')
+                      return
+                    }
+                    setPinErr('')
+                    props.onAddBuildingPin?.(b.id, cleanLabel, cleanUrl)
+                    setPinLabel('')
+                    setPinUrl('')
+                  }}
+                >
+                  <input
+                    className="input"
+                    placeholder={lang === 'th' ? 'ชื่อลิงก์ (เช่น Portfolio, GitHub)' : 'Link label (e.g. Portfolio, GitHub)'}
+                    value={pinLabel}
+                    maxLength={40}
+                    onChange={(e) => setPinLabel(e.target.value)}
+                  />
+                  <div className="field__row">
+                    <input
+                      className="input input--code"
+                      placeholder="https://..."
+                      value={pinUrl}
+                      maxLength={240}
+                      onChange={(e) => setPinUrl(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn--sm" disabled={!pinLabel.trim() || !pinUrl.trim()}>
+                      <Link2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {pinErr ? <span className="field__hint" style={{ color: 'var(--danger)' }}>{pinErr}</span> : null}
+                </form>
+              </div>
+            ) : null}
+
+            <hr className="divider" />
+            <ConfirmButton className="btn btn--danger btn--block" onConfirm={() => props.onDeleteEntity(selection)}>
+              <Trash2 size={15} aria-hidden="true" /> {t('insp.demolish')}
+            </ConfirmButton>
           </>
-        )}
+        ) : pins.length > 0 ? (
+          <div className="stack-sm">
+            <span className="field__label">
+              <Link2 size={13} aria-hidden="true" style={{ verticalAlign: '-0.12rem' }} />{' '}
+              {lang === 'th' ? 'ลิงก์ที่ปักไว้บนอาคารนี้' : 'Pinned links on this building'}
+            </span>
+            {pins.map((p) => (
+              <a
+                key={p.id}
+                href={p.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn--block"
+                style={{ justifyContent: 'space-between' }}
+              >
+                <span>{p.label}</span>
+                <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            ))}
+          </div>
+        ) : null}
       </aside>
     )
   }
@@ -186,62 +294,50 @@ export function InspectorPopover(props: InspectorPopoverProps) {
   if (selection.table === 'decorations') {
     const d = snapshot.decorations.find((x) => x.id === selection.id)
     if (!d) return null
+    const cat = findCatalogItem('decoration', d.kind)
     return (
-      <aside className="inspector-card glass-strong">
-        <div className="inspector-head">
-          <div>
-            <div className="inspector-kicker">DECORATIONS · #{d.id}</div>
-            <h3 className="inspector-title">{d.kind.replace(/_/g, ' ')}</h3>
-          </div>
-          <button className="mini-btn" onClick={props.onClose}>
-            <X size={14} />
-          </button>
-        </div>
-
-        {!readOnly && (
+      <aside className="inspector panel" aria-label={t('insp.decoration', { id: d.id })}>
+        <PanelHead
+          eyebrow={t('insp.decoration', { id: d.id })}
+          title={cat ? catalogName(cat, lang) : d.kind.replace(/_/g, ' ')}
+          onClose={props.onClose}
+        />
+        {!readOnly ? (
           <>
-            <div className="btn-row">
-              <button className="mini-btn" onClick={() => props.onStartMove(selection)}>
-                <Move size={13} /> ย้ายตำแหน่ง
+            <div className="grid-2">
+              <button type="button" className="btn" onClick={() => props.onStartMove(selection)}>
+                <Move size={15} aria-hidden="true" /> {t('insp.move')}
               </button>
-              <button className="mini-btn" onClick={() => props.onRotateEntity(selection, Math.PI / 6)}>
-                <RotateCw size={13} /> หมุน 30°
+              <button type="button" className="btn" onClick={() => props.onRotateEntity(selection, Math.PI / 6)}>
+                <RotateCw size={15} aria-hidden="true" /> {t('insp.rotate')}
               </button>
             </div>
-
-            <div>
-              <label className="field-label">ขนาด ({d.scale.toFixed(1)}x)</label>
-              <input
-                type="range"
-                min={0.5}
-                max={2.2}
-                step={0.1}
-                value={d.scale}
-                onChange={(e) => props.onChangeDecorationScale(d.id, Number(e.target.value))}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div>
-              <label className="field-label">สีตกแต่ง / แสง ({d.color})</label>
-              <div className="swatch-row">
-                {COLOR_PALETTE.map((c) => (
-                  <button
-                    key={c.id}
-                    className={`swatch-btn ${d.color === c.id ? 'active' : ''}`}
-                    style={{ '--c': c.hex } as React.CSSProperties}
-                    title={c.label}
-                    onClick={() => props.onChangeDecorationColor(d.id, c.id)}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <button className="mini-btn danger" onClick={() => props.onDeleteEntity(selection)}>
-              <Trash2 size={13} /> ลบของตกแต่งนี้
-            </button>
+            <Field label={t('insp.size', { n: d.scale.toFixed(1) })}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  className="range"
+                  min={0.5}
+                  max={2.2}
+                  step={0.1}
+                  value={d.scale}
+                  onChange={(e) => props.onChangeDecorationScale(d.id, Number(e.target.value))}
+                />
+              )}
+            </Field>
+            <Swatches
+              label={t('insp.color')}
+              options={lightOptions}
+              value={d.color}
+              onChange={(c) => props.onChangeDecorationColor(d.id, c)}
+            />
+            <hr className="divider" />
+            <ConfirmButton className="btn btn--danger btn--block" onConfirm={() => props.onDeleteEntity(selection)}>
+              <Trash2 size={15} aria-hidden="true" /> {t('insp.removeDecoration')}
+            </ConfirmButton>
           </>
-        )}
+        ) : null}
       </aside>
     )
   }
@@ -250,60 +346,45 @@ export function InspectorPopover(props: InspectorPopoverProps) {
     const l = snapshot.lanterns.find((x) => x.id === selection.id)
     if (!l) return null
     return (
-      <aside className="inspector-card glass-strong">
-        <div className="inspector-head">
-          <div>
-            <div className="inspector-kicker">LANTERNS · #{l.id}</div>
-            <h3 className="inspector-title">ตะเกียง #{l.id}</h3>
-          </div>
-          <button className="mini-btn" onClick={props.onClose}>
-            <X size={14} />
-          </button>
-        </div>
-
-        {!readOnly && (
+      <aside className="inspector panel" aria-label={t('insp.lantern', { id: l.id })}>
+        <PanelHead title={t('insp.lantern', { id: l.id })} onClose={props.onClose} />
+        {!readOnly ? (
           <>
-            <div>
-              <label className="field-label">สีไฟ ({l.color})</label>
-              <div className="swatch-row">
-                {COLOR_PALETTE.map((c) => (
-                  <button
-                    key={c.id}
-                    className={`swatch-btn ${l.color === c.id ? 'active' : ''}`}
-                    style={{ '--c': c.hex } as React.CSSProperties}
-                    title={c.label}
-                    onClick={() => props.onUpdateLantern(l.id, { color: c.id })}
-                  />
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="field-label">ความสว่าง ({Math.round(l.brightness * 100)}%)</label>
-              <input
-                type="range"
-                min={0.1}
-                max={1.0}
-                step={0.05}
-                value={l.brightness}
-                onChange={(e) => props.onUpdateLantern(l.id, { brightness: Number(e.target.value) })}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div className="btn-row">
-              <button
-                className="mini-btn"
-                onClick={() => props.onUpdateLantern(l.id, { active: l.active ? 0 : 1 })}
-              >
-                <Lightbulb size={13} /> {l.active ? 'ปิดไฟ' : 'เปิดไฟ'}
-              </button>
-              <button className="mini-btn danger" onClick={() => props.onDeleteEntity(selection)}>
-                <Trash2 size={13} /> ลบตะเกียง
-              </button>
-            </div>
+            <Swatches
+              label={t('insp.lightColor')}
+              options={lightOptions}
+              value={l.color}
+              onChange={(c) => props.onUpdateLantern(l.id, { color: c })}
+            />
+            <Field label={t('insp.brightness', { n: Math.round(l.brightness * 100) })}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  className="range"
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  value={l.brightness}
+                  onChange={(e) => props.onUpdateLantern(l.id, { brightness: Number(e.target.value) })}
+                />
+              )}
+            </Field>
+            <button
+              type="button"
+              className="btn btn--block"
+              aria-pressed={Boolean(l.active)}
+              onClick={() => props.onUpdateLantern(l.id, { active: l.active ? 0 : 1 })}
+            >
+              {l.active ? <LightbulbOff size={15} aria-hidden="true" /> : <Lightbulb size={15} aria-hidden="true" />}
+              {l.active ? t('insp.lampOff') : t('insp.lampOn')}
+            </button>
+            <hr className="divider" />
+            <ConfirmButton className="btn btn--danger btn--block" onConfirm={() => props.onDeleteEntity(selection)}>
+              <Trash2 size={15} aria-hidden="true" /> {t('insp.removeLantern')}
+            </ConfirmButton>
           </>
-        )}
+        ) : null}
       </aside>
     )
   }
@@ -312,65 +393,66 @@ export function InspectorPopover(props: InspectorPopoverProps) {
     const isl = snapshot.islands.find((x) => x.id === selection.id)
     if (!isl) return null
     return (
-      <aside className="inspector-card glass-strong">
-        <div className="inspector-head">
-          <div>
-            <div className="inspector-kicker">ISLANDS · #{isl.id}</div>
-            <h3 className="inspector-title">{isl.name}</h3>
-          </div>
-          <button className="mini-btn" onClick={props.onClose}>
-            <X size={14} />
-          </button>
-        </div>
-
-        {!readOnly && (
+      <aside className="inspector panel" aria-label={t('insp.island', { id: isl.id })}>
+        <PanelHead eyebrow={t('insp.island', { id: isl.id })} title={isl.name} onClose={props.onClose} />
+        {!readOnly ? (
           <>
-            <div>
-              <label className="field-label">ชื่อเกาะ</label>
-              <input
-                className="text-input"
-                defaultValue={isl.name}
-                key={`iname-${isl.id}-${isl.name}`}
-                onBlur={(e) => {
-                  const v = e.target.value.trim()
-                  if (v && v !== isl.name) props.onUpdateIsland(isl.id, { name: v })
-                }}
-              />
-            </div>
-
-            <div>
-              <label className="field-label">ความสูงเหนือเมฆ ({isl.altitude} m)</label>
-              <input
-                type="range"
-                min={1150}
-                max={1260}
-                step={2}
-                value={isl.altitude}
-                onChange={(e) => props.onUpdateIsland(isl.id, { altitude: Number(e.target.value) })}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            <div>
-              <label className="field-label">ขนาดรัศมีเกาะ ({isl.radius.toFixed(1)})</label>
-              <input
-                type="range"
-                min={3.0}
-                max={11.0}
-                step={0.4}
-                value={isl.radius}
-                onChange={(e) => props.onUpdateIsland(isl.id, { radius: Number(e.target.value) })}
-                style={{ width: '100%' }}
-              />
-            </div>
-
-            {snapshot.islands.length > 1 && (
-              <button className="mini-btn danger" onClick={() => props.onDeleteEntity(selection)}>
-                <Trash2 size={13} /> ลบเกาะนี้ (CASCADE อาคารบนเกาะ)
-              </button>
-            )}
+            <Field label={t('insp.islandName')}>
+              {(id) => (
+                <input
+                  id={id}
+                  className="input"
+                  defaultValue={isl.name}
+                  key={`iname-${isl.id}-${isl.name}`}
+                  maxLength={40}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim()
+                    if (v && v !== isl.name) props.onUpdateIsland(isl.id, { name: v })
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
+                  }}
+                />
+              )}
+            </Field>
+            <Field label={t('insp.altitude', { n: isl.altitude })}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  className="range"
+                  min={1150}
+                  max={1260}
+                  step={2}
+                  value={isl.altitude}
+                  onChange={(e) => props.onUpdateIsland(isl.id, { altitude: Number(e.target.value) })}
+                />
+              )}
+            </Field>
+            <Field label={t('insp.radius', { n: isl.radius.toFixed(1) })}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="range"
+                  className="range"
+                  min={3.0}
+                  max={11.0}
+                  step={0.4}
+                  value={isl.radius}
+                  onChange={(e) => props.onUpdateIsland(isl.id, { radius: Number(e.target.value) })}
+                />
+              )}
+            </Field>
+            {snapshot.islands.length > 1 ? (
+              <>
+                <hr className="divider" />
+                <ConfirmButton className="btn btn--danger btn--block btn--wrap" onConfirm={() => props.onDeleteEntity(selection)}>
+                  <Trash2 size={15} aria-hidden="true" /> {t('insp.removeIsland')}
+                </ConfirmButton>
+              </>
+            ) : null}
           </>
-        )}
+        ) : null}
       </aside>
     )
   }

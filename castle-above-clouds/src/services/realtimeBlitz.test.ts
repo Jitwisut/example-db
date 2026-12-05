@@ -6,6 +6,8 @@ import {
   applyBotBuildStep,
   createBlitzStarterSnapshot,
   createBotPlayers,
+  generateRoomCode,
+  sanitizeRoomCode,
 } from './realtimeBlitz'
 
 /** In-memory BroadcastChannel hub to test real-time cross-tab multiplayer sync deterministically */
@@ -148,5 +150,39 @@ describe('10-Minute Sky Blitz Realtime Controller & AI Bots', () => {
 
     tabA.dispose()
     tabB.dispose()
+  })
+
+  it('ignores votes forged by ids that never joined the room', () => {
+    const factory = createMockBroadcastHub()
+    const theme = BLITZ_THEMES[0]
+    let state: BlitzRoomState | null = null
+    const host = new SkyBlitzController({
+      roomCode: 'SAFE01',
+      selfId: 'host',
+      selfName: 'Host',
+      initialSnapshot: createBlitzStarterSnapshot('Host', theme.recommendedWeather),
+      theme,
+      durationSec: 180,
+      botsEnabled: false,
+      broadcastChannelFactory: factory,
+      onStateChange: (s) => {
+        state = s
+      },
+    })
+    host.startMatch()
+    const attacker = factory('cac-blitz:SAFE01')
+    for (let i = 0; i < 20; i++) {
+      attacker.postMessage({ type: 'vote', voterId: `ghost_${i}`, targetId: 'host', stars: 3 })
+    }
+    attacker.postMessage({ type: 'hello', player: { id: 'long', name: 'x'.repeat(500), isBot: false } })
+    expect(state!.players.find((p) => p.id === 'host')?.votes ?? 0).toBe(0)
+    expect(state!.players.find((p) => p.id === 'long')?.name.length).toBeLessThanOrEqual(24)
+    host.dispose()
+  })
+
+  it('generates 9-char high-entropy room codes preserved by sanitizeRoomCode', () => {
+    const code = generateRoomCode()
+    expect(code).toMatch(/^SKY[A-Z0-9]{6}$/)
+    expect(sanitizeRoomCode(code.toLowerCase())).toBe(code)
   })
 })

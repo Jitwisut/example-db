@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 
 export const altY = (altitude: number): number => (altitude - 1200) * 0.38
 
@@ -48,6 +49,51 @@ export function box(
   return m
 }
 
+/**
+ * Radial segment count for round parts. Callers often pass low counts (6–10),
+ * which show visible facets on towers, trunks and posts, so raise them to a
+ * floor that scales with radius. Counts of 4 or fewer are intentional square
+ * shapes (hip roofs, obelisk tips) and are kept as-is.
+ */
+export function roundSegments(radius: number, seg: number): number {
+  if (seg <= 4) return seg
+  const floor = radius < 0.08 ? 12 : radius < 0.4 ? 24 : radius < 1.2 ? 36 : 48
+  return Math.max(seg, floor)
+}
+
+/**
+ * Smooth, slightly irregular pebble: a subdivided sphere nudged by low-frequency
+ * noise, with merged vertices so it shades smoothly instead of as flat facets.
+ */
+export function pebbleGeometry(r: number, seed: number, detail = 3): THREE.BufferGeometry {
+  const base = new THREE.IcosahedronGeometry(r, detail)
+  base.deleteAttribute('normal')
+  base.deleteAttribute('uv')
+  const g = mergeVertices(base)
+  base.dispose()
+  const pos = g.attributes.position
+  const v = new THREE.Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i)
+    const n = v.clone().normalize()
+    const k =
+      1 +
+      0.12 * Math.sin(n.x * 2.3 + seed) * Math.cos(n.z * 1.9 - seed * 0.7) +
+      0.06 * Math.sin(n.y * 3.1 + seed * 1.3)
+    v.multiplyScalar(k)
+    pos.setXYZ(i, v.x, v.y, v.z)
+  }
+  // Planar UVs: continuous everywhere, so textured materials show no seam.
+  const uv = new Float32Array(pos.count * 2)
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = (pos.getX(i) + pos.getZ(i)) * 1.2
+    uv[i * 2 + 1] = pos.getY(i) * 1.2
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  g.computeVertexNormals()
+  return g
+}
+
 export function cyl(
   rt: number,
   rb: number,
@@ -59,7 +105,7 @@ export function cyl(
   seg = 22,
   cast = true,
 ): THREE.Mesh {
-  const g = new THREE.CylinderGeometry(rt, rb, h, seg)
+  const g = new THREE.CylinderGeometry(rt, rb, h, roundSegments(Math.max(rt, rb), seg))
   const uv = g.attributes.uv
   const k = Math.PI * 2 * Math.max(rt, rb) * 0.45
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * k, uv.getY(i) * h * 0.45)
@@ -77,7 +123,7 @@ export function cone(
   z: number,
   seg = 24,
 ): THREE.Mesh {
-  const g = new THREE.ConeGeometry(r, h, seg, 1)
+  const g = new THREE.ConeGeometry(r, h, roundSegments(r, seg), 1)
   const uv = g.attributes.uv
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * r * 3.2, uv.getY(i) * h * 1.2)
   const m = mesh(g, mat)

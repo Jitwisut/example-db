@@ -1,9 +1,12 @@
 import {
   Castle,
-  Compass,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Flame,
   Flower2,
+  Gem,
+  Link2,
   Lock,
   Mountain,
   Plus,
@@ -13,8 +16,9 @@ import {
   Trophy,
   Wind,
   X,
+  type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getCosmeticByKey, isItemUnlocked } from '../domain/cosmetics'
 import {
   BUILDING_CATALOG,
@@ -25,13 +29,70 @@ import {
   LIVING_CATALOG,
   NATURE_CATALOG,
 } from '../engine/catalog'
+import { getCachedCatalogThumbnail, renderCatalogThumbnail } from '../engine/catalogThumbnails'
 import { COLOR_PALETTE, ROOF_PALETTE } from '../engine/colors'
+import { catalogDescription, catalogName, challengeTitle } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { Challenge, WorldStats } from '../sql/types'
 import { WORLD_QUOTAS } from '../sql/validator'
+import { IconButton, Swatches } from './kit'
 
 type DockTab = 'buildings' | 'nature' | 'castle_decor' | 'living' | 'legendary' | 'lights' | 'islands'
 
+const TABS: { id: DockTab; icon: LucideIcon }[] = [
+  { id: 'buildings', icon: Castle },
+  { id: 'nature', icon: Flower2 },
+  { id: 'castle_decor', icon: Sparkles },
+  { id: 'living', icon: Wind },
+  { id: 'legendary', icon: Crown },
+  { id: 'lights', icon: Flame },
+  { id: 'islands', icon: Mountain },
+]
+
+const CATALOG_BY_TAB: Record<Exclude<DockTab, 'islands'>, CatalogItem[]> = {
+  buildings: BUILDING_CATALOG,
+  nature: NATURE_CATALOG,
+  castle_decor: CASTLE_DECOR_CATALOG,
+  living: LIVING_CATALOG,
+  legendary: LEGENDARY_CATALOG,
+  lights: LIGHT_CATALOG,
+}
+
+function CatalogThumb({ item, colorOverride }: { item: CatalogItem; colorOverride?: string }) {
+  const [src, setSrc] = useState<string | null>(() => getCachedCatalogThumbnail(item, colorOverride))
+
+  useEffect(() => {
+    const cached = getCachedCatalogThumbnail(item, colorOverride)
+    if (cached) {
+      setSrc(cached)
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      const rendered = renderCatalogThumbnail(item, colorOverride)
+      if (!cancelled && rendered) setSrc(rendered)
+    }, 12)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [item, colorOverride])
+
+  if (src) {
+    return <img className="build-card__img" src={src} alt="" draggable={false} />
+  }
+  return (
+    <span className="build-card__fallback" aria-hidden="true">
+      <Castle size={26} />
+    </span>
+  )
+}
+
 interface BuildDockProps {
+  open?: boolean
+  onToggleOpen?: () => void
   stats: WorldStats
   activeItem: CatalogItem | null
   activeColor: string
@@ -51,225 +112,307 @@ interface BuildDockProps {
   onOpenArena: () => void
 }
 
-export function BuildDock({
-  stats,
-  activeItem,
-  activeColor,
-  activeScale,
-  isMoving,
-  unlockedItems,
-  challengeMode,
-  onSelectItem,
-  onChangeColor,
-  onRotate,
-  onChangeScale,
-  onCancelPlacement,
-  onAddIsland,
-  onConnectRoute,
-  onOpenShop,
-  onExitChallengeMode,
-  onOpenArena,
-}: BuildDockProps) {
+export function BuildDock(props: BuildDockProps) {
+  const { stats, activeItem, isMoving, challengeMode, open = true } = props
+  const { t, lang } = usePrefs()
+  const isTh = lang === 'th'
   const [tab, setTab] = useState<DockTab>('buildings')
+  const [previewItem, setPreviewItem] = useState<CatalogItem>(BUILDING_CATALOG[0])
 
-  const items =
+  const focusedItem = activeItem ?? previewItem
+
+  const limits = {
+    buildings: challengeMode ? challengeMode.budget.maxBuildings : WORLD_QUOTAS.buildings,
+    decorations: challengeMode ? challengeMode.budget.maxDecorations : WORLD_QUOTAS.decorations,
+    lanterns: challengeMode ? challengeMode.budget.maxLanterns : WORLD_QUOTAS.lanterns,
+    islands: challengeMode ? challengeMode.budget.maxIslands : WORLD_QUOTAS.islands,
+  }
+
+  const quota: { key: TKey; used: number; max: number } =
     tab === 'buildings'
-      ? BUILDING_CATALOG
-      : tab === 'nature'
-        ? NATURE_CATALOG
-        : tab === 'castle_decor'
-          ? CASTLE_DECOR_CATALOG
-          : tab === 'living'
-            ? LIVING_CATALOG
-            : tab === 'legendary'
-              ? LEGENDARY_CATALOG
-              : tab === 'lights'
-                ? LIGHT_CATALOG
-                : []
+      ? { key: 'dock.quota.buildings', used: stats.buildings, max: limits.buildings }
+      : tab === 'lights'
+        ? { key: 'dock.quota.lanterns', used: stats.lanterns, max: limits.lanterns }
+        : tab === 'islands'
+          ? { key: 'dock.quota.islands', used: stats.islands, max: limits.islands }
+          : { key: 'dock.quota.decorations', used: stats.decorations, max: limits.decorations }
+
+  const overBudget =
+    stats.buildings > limits.buildings ||
+    stats.decorations > limits.decorations ||
+    stats.lanterns > limits.lanterns ||
+    stats.islands > limits.islands
 
   const isBuilding = activeItem?.category === 'building'
-  const bMax = challengeMode ? challengeMode.budget.maxBuildings : WORLD_QUOTAS.buildings
-  const dMax = challengeMode ? challengeMode.budget.maxDecorations : WORLD_QUOTAS.decorations
-  const lMax = challengeMode ? challengeMode.budget.maxLanterns : WORLD_QUOTAS.lanterns
-  const iMax = challengeMode ? challengeMode.budget.maxIslands : WORLD_QUOTAS.islands
+  const colorOptions = isBuilding
+    ? ROOF_PALETTE.map((s) => ({
+        id: s.id,
+        hex: s.hex,
+        name: t(`roof.${s.id}` as TKey),
+        locked: !isItemUnlocked(s.lockedKey, props.unlockedItems),
+      }))
+    : COLOR_PALETTE.map((s) => ({ id: s.id, hex: s.hex, name: t(`color.${s.id}` as TKey) }))
 
   return (
-    <div className="build-dock-wrap">
-      {challengeMode && (
-        <div className="placement-strip glass-strong" style={{ borderColor: 'rgba(242,194,123,0.55)' }}>
-          <Trophy size={14} color="#ffd85c" />
-          <span style={{ color: 'var(--warm)', fontWeight: 500 }}>
-            โหมดแข่ง: {challengeMode.thai_title}
-          </span>
-          <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: stats.buildings > bMax || stats.decorations > dMax ? 'var(--danger)' : 'var(--ok)' }}>
-            เกาะ {stats.islands}/{iMax} · อาคาร {stats.buildings}/{bMax} · ของแต่ง {stats.decorations}/{dMax} · ไฟ {stats.lanterns}/{lMax}
-          </span>
-          <button className="mini-btn" onClick={onOpenArena}>
-            ส่งเข้าประกวด →
-          </button>
-          <button className="mini-btn" onClick={onExitChallengeMode}>
-            <X size={12} />
-          </button>
-        </div>
-      )}
-
-      {activeItem && (
-        <div className="placement-strip glass-strong">
-          <span style={{ color: 'var(--warm)', fontWeight: 500 }}>
-            {isMoving ? 'กำลังย้าย:' : 'กำลังวาง:'} {activeItem.thaiLabel}
-          </span>
-          <span style={{ color: 'var(--muted)', fontSize: 11 }}>
-            คลิกบนพื้นเกาะเพื่อวาง · กด R หมุน · คลิกขวายกเลิก
-          </span>
-
-          <div className="btn-row">
-            <button className="mini-btn" onClick={() => onRotate(-Math.PI / 12)} title="หมุนซ้าย">
-              <RotateCcw size={13} /> -15°
+    <>
+      {/* Top-center floating Contest Mode & Active Placement Control Strip */}
+      <div className="top-strips">
+        {challengeMode ? (
+          <div className="strip strip--contest panel" role="status">
+            <span className="strip__title">
+              <Trophy size={15} className="text-brass" aria-hidden="true" />
+              {t('contest.mode')}: {challengeTitle(challengeMode, lang)}
+            </span>
+            <span className={`chip ${overBudget ? 'chip--danger' : 'chip--ok'}`}>
+              {overBudget ? t('contest.overBudget') : t('contest.withinBudget')}
+            </span>
+            <span className="strip__hint num">
+              {t('dock.quota.islands')} {stats.islands}/{limits.islands} · {t('dock.quota.buildings')} {stats.buildings}/
+              {limits.buildings} · {t('dock.quota.decorations')} {stats.decorations}/{limits.decorations} ·{' '}
+              {t('dock.quota.lanterns')} {stats.lanterns}/{limits.lanterns}
+            </span>
+            <button type="button" className="btn btn--sm btn--primary" onClick={props.onOpenArena}>
+              {t('contest.submit')}
             </button>
-            <button className="mini-btn" onClick={() => onRotate(Math.PI / 12)} title="หมุนขวา (R)">
-              <RotateCw size={13} /> +15°
-            </button>
+            <IconButton label={t('contest.exit')} icon={X} size="sm" ghost onClick={props.onExitChallengeMode} />
           </div>
+        ) : null}
 
-          {!isMoving && (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
-              ขนาด
-              <input
-                type="range"
-                min={0.6}
-                max={1.7}
-                step={0.1}
-                value={activeScale}
-                onChange={(e) => onChangeScale(Number(e.target.value))}
-                style={{ width: 64 }}
-              />
-            </label>
-          )}
-
-          {!isMoving && (
-            <div className="swatch-row">
-              {isBuilding
-                ? ROOF_PALETTE.map((s) => {
-                    const unlocked = isItemUnlocked(s.lockedKey, unlockedItems)
-                    return (
-                      <button
-                        key={s.id}
-                        className={`swatch-btn ${activeColor === s.id ? 'active' : ''}`}
-                        style={{ '--c': s.hex, opacity: unlocked ? 1 : 0.4 } as React.CSSProperties}
-                        title={unlocked ? s.label : `${s.label} (ปลดล็อกในร้าน Stardust)`}
-                        onClick={() => (unlocked ? onChangeColor(s.id) : onOpenShop())}
-                      />
-                    )
-                  })
-                : COLOR_PALETTE.map((s) => (
-                    <button
-                      key={s.id}
-                      className={`swatch-btn ${activeColor === s.id ? 'active' : ''}`}
-                      style={{ '--c': s.hex } as React.CSSProperties}
-                      title={s.label}
-                      onClick={() => onChangeColor(s.id)}
-                    />
-                  ))}
+        {activeItem ? (
+          <div className="strip strip--placing panel" role="status" aria-live="polite">
+            <span className="strip__title">
+              {isMoving ? t('place.moving') : t('place.placing')}: {catalogName(activeItem, lang)}
+            </span>
+            <span className="strip__hint">{t('place.hint')}</span>
+            <div className="row">
+              <IconButton label={t('place.rotateLeft')} icon={RotateCcw} size="sm" onClick={() => props.onRotate(-Math.PI / 12)} />
+              <IconButton label={t('place.rotateRight')} icon={RotateCw} size="sm" onClick={() => props.onRotate(Math.PI / 12)} />
             </div>
-          )}
+            {!isMoving ? (
+              <>
+                <label className="row" style={{ gap: '0.4rem', fontSize: 'var(--fs-xs)' }}>
+                  <span className="muted">{t('place.size')}</span>
+                  <input
+                    type="range"
+                    className="range"
+                    style={{ width: '5rem' }}
+                    min={0.6}
+                    max={1.7}
+                    step={0.1}
+                    value={props.activeScale}
+                    onChange={(e) => props.onChangeScale(Number(e.target.value))}
+                  />
+                  <span className="num muted">{props.activeScale.toFixed(1)}×</span>
+                </label>
+                <Swatches
+                  label={t('place.color')}
+                  options={colorOptions}
+                  value={props.activeColor}
+                  onChange={props.onChangeColor}
+                  onLocked={props.onOpenShop}
+                  lockedHint={t('dock.locked')}
+                />
+              </>
+            ) : null}
+            <button type="button" className="btn btn--sm btn--ghost" onClick={props.onCancelPlacement}>
+              <X size={14} aria-hidden="true" /> {t('common.cancel')}
+            </button>
+          </div>
+        ) : null}
+      </div>
 
-          <button className="mini-btn danger" onClick={onCancelPlacement}>
-            <X size={13} /> ยกเลิก
+      {/* Right-Side Collapsible Parchment Build Drawer (Reference Image Right Panel) */}
+      <aside
+        className={`build-drawer-wrap ${open ? 'is-open' : 'is-collapsed'}`}
+        aria-label={t('dock.label')}
+      >
+        {props.onToggleOpen ? (
+          <button
+            type="button"
+            className="build-drawer__handle"
+            onClick={props.onToggleOpen}
+            aria-expanded={open}
+            aria-label={open ? (isTh ? 'พับแผงก่อสร้าง' : 'Collapse build panel') : (isTh ? 'เปิดแผงก่อสร้าง' : 'Expand build panel')}
+            data-tip={open ? (isTh ? 'พับเก็บ' : 'Hide') : (isTh ? 'เปิดก่อสร้าง' : 'Build')}
+            data-tip-side="left"
+          >
+            {open ? <ChevronRight size={18} aria-hidden="true" /> : <ChevronLeft size={18} aria-hidden="true" />}
           </button>
-        </div>
-      )}
+        ) : null}
 
-      <div className="build-dock glass">
-        <div className="dock-tabs">
-          <div className="dock-tab-list" role="tablist">
-            <button className={`dock-tab ${tab === 'buildings' ? 'active' : ''}`} onClick={() => setTab('buildings')}>
-              <Castle size={14} /> ปราสาท
-            </button>
-            <button className={`dock-tab ${tab === 'nature' ? 'active' : ''}`} onClick={() => setTab('nature')}>
-              <Flower2 size={14} /> ธรรมชาติ
-            </button>
-            <button
-              className={`dock-tab ${tab === 'castle_decor' ? 'active' : ''}`}
-              onClick={() => setTab('castle_decor')}
-            >
-              <Sparkles size={14} /> ของแต่ง
-            </button>
-            <button className={`dock-tab ${tab === 'living' ? 'active' : ''}`} onClick={() => setTab('living')}>
-              <Wind size={14} /> มีชีวิต
-            </button>
-            <button
-              className={`dock-tab ${tab === 'legendary' ? 'active' : ''}`}
-              style={tab === 'legendary' ? undefined : { color: '#ffd878' }}
-              onClick={() => setTab('legendary')}
-            >
-              <Crown size={14} /> Legendary ✨
-            </button>
-            <button className={`dock-tab ${tab === 'lights' ? 'active' : ''}`} onClick={() => setTab('lights')}>
-              <Flame size={14} /> แสงไฟ
-            </button>
-            <button className={`dock-tab ${tab === 'islands' ? 'active' : ''}`} onClick={() => setTab('islands')}>
-              <Mountain size={14} /> เกาะ
-            </button>
+        <section className="build-drawer parchment-panel">
+          {/* Ornate Overlapping Dark-Slate Header Banner */}
+          <div className="build-drawer__banner">
+            <span>{isTh ? 'ก่อสร้าง' : 'Build'}</span>
           </div>
-          <div className="quota-text">
-            อาคาร {stats.buildings}/{bMax} · ของแต่ง {stats.decorations}/{dMax} · ไฟ {stats.lanterns}/{lMax}
-          </div>
-        </div>
 
-        {tab === 'islands' ? (
-          <div className="dock-items">
-            <button
-              className="dock-item"
-              onClick={onAddIsland}
-              disabled={stats.islands >= iMax}
-              style={{ minWidth: 185 }}
-            >
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Plus size={14} /> เสกเกาะลอยฟ้าใหม่
-              </strong>
-              <span>
-                ISLANDS {stats.islands}/{iMax}
-              </span>
-            </button>
-            <button
-              className="dock-item"
-              onClick={onConnectRoute}
-              disabled={stats.islands < 2 || stats.routes >= WORLD_QUOTAS.routes}
-              style={{ minWidth: 200 }}
-            >
-              <strong style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Compass size={14} /> เชื่อมเส้นทางตะเกียงระหว่างเกาะ
-              </strong>
-              <span>
-                ROUTES {stats.routes}/{WORLD_QUOTAS.routes}
-              </span>
-            </button>
-          </div>
-        ) : (
-          <div className="dock-items">
-            {items.map((item) => {
-              const unlocked = isItemUnlocked(item.lockedKey, unlockedItems)
-              const cosmetic = item.lockedKey ? getCosmeticByKey(item.lockedKey) : undefined
-              const isSelected = activeItem?.category === item.category && activeItem?.kind === item.kind && !isMoving
+          {/* Category Icon Tabs (Active = Royal Crimson) */}
+          <div className="build-tabs" role="tablist" aria-label={t('dock.tabs')}>
+            {TABS.map(({ id, icon: Icon }) => {
+              const label = t(`dock.tab.${id}` as TKey)
               return (
                 <button
-                  key={`${item.category}:${item.kind}`}
-                  className={`dock-item ${isSelected ? 'active' : ''}`}
-                  style={unlocked ? undefined : { opacity: 0.72, borderColor: 'rgba(242,194,123,0.3)' }}
-                  onClick={() => (unlocked ? onSelectItem(item) : onOpenShop())}
-                  title={unlocked ? item.description : `ปลดล็อกในร้าน Stardust (${cosmetic?.cost ?? 0} ✨)`}
+                  key={id}
+                  type="button"
+                  role="tab"
+                  id={`dock-tab-${id}`}
+                  aria-selected={tab === id}
+                  aria-controls="dock-panel"
+                  aria-label={label}
+                  data-tip={label}
+                  data-tip-side="bottom"
+                  className="build-tab"
+                  onClick={() => setTab(id)}
                 >
-                  <strong style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {!unlocked && <Lock size={11} color="#ffd878" />}
-                    {item.thaiLabel}
-                  </strong>
-                  <span>{unlocked ? item.label : `🔒 ${cosmetic?.cost ?? 0} ✨ Stardust`}</span>
+                  <Icon size={17} aria-hidden="true" />
                 </button>
               )
             })}
           </div>
-        )}
-      </div>
-    </div>
+
+          {/* Category Label + Quota Progress Strip */}
+          <div className="build-meta-row">
+            <span className="build-meta-row__cat">{t(`dock.tab.${tab}` as TKey)}</span>
+            <span className={`build-meta-row__quota num ${quota.used >= quota.max ? 'is-full' : ''}`}>
+              {quota.used}/{quota.max}
+            </span>
+          </div>
+
+          {/* 3-Column 3D Thumbnail Grid */}
+          <div className="build-grid-scroll" id="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`}>
+            {tab === 'islands' ? (
+              <div className="build-islands-list">
+                <button
+                  type="button"
+                  className="build-island-action"
+                  onClick={props.onAddIsland}
+                  disabled={stats.islands >= limits.islands}
+                >
+                  <span className="build-island-action__icon">
+                    <Plus size={18} aria-hidden="true" />
+                  </span>
+                  <span>
+                    <strong className="build-island-action__title">{t('dock.addIsland')}</strong>
+                    <span className="build-island-action__sub">
+                      {stats.islands >= limits.islands
+                        ? t('dock.limitReached')
+                        : `${t('dock.quota.islands')} ${stats.islands}/${limits.islands}`}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="build-island-action"
+                  onClick={props.onConnectRoute}
+                  disabled={stats.islands < 2 || stats.routes >= WORLD_QUOTAS.routes}
+                >
+                  <span className="build-island-action__icon">
+                    <Link2 size={18} aria-hidden="true" />
+                  </span>
+                  <span>
+                    <strong className="build-island-action__title">{t('dock.connectRoute')}</strong>
+                    <span className="build-island-action__sub">
+                      {stats.islands < 2
+                        ? t('dock.needTwoIslands')
+                        : `${t('dock.quota.routes')} ${stats.routes}/${WORLD_QUOTAS.routes}`}
+                    </span>
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="build-grid">
+                {CATALOG_BY_TAB[tab].map((item) => {
+                  const unlocked = isItemUnlocked(item.lockedKey, props.unlockedItems)
+                  const cosmetic = item.lockedKey ? getCosmeticByKey(item.lockedKey) : undefined
+                  const cost = cosmetic?.cost ?? 0
+                  const isGems = cosmetic?.currency === 'gems'
+                  const isPlacingThis =
+                    activeItem?.category === item.category && activeItem?.kind === item.kind && !isMoving
+                  const isFocused =
+                    isPlacingThis ||
+                    (!activeItem && previewItem.category === item.category && previewItem.kind === item.kind)
+                  const desc = catalogDescription(item, lang)
+
+                  return (
+                    <button
+                      key={`${item.category}:${item.kind}`}
+                      type="button"
+                      className={`build-card ${isFocused ? 'is-selected' : ''} ${unlocked ? '' : 'is-locked'}`}
+                      aria-pressed={isPlacingThis}
+                      title={unlocked ? desc : `${desc} — ${t('dock.locked')}`}
+                      onClick={() => {
+                        if (!unlocked) {
+                          props.onOpenShop()
+                          return
+                        }
+                        setPreviewItem(item)
+                        props.onSelectItem(item)
+                      }}
+                    >
+                      <div className="build-card__thumb">
+                        <CatalogThumb item={item} colorOverride={isPlacingThis ? props.activeColor : undefined} />
+                        {!unlocked ? (
+                          <span className="build-card__lock">
+                            <Lock size={11} aria-hidden="true" />
+                            {isGems ? <Gem size={10} aria-hidden="true" /> : <Sparkles size={10} aria-hidden="true" />}
+                            <span className="num">{cost}</span>
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="build-card__name">{catalogName(item, lang)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Parchment Drawer Footer: "กำลังเลือก : <Item>" + Royal Crimson "วาง" CTA */}
+          <footer className="build-drawer__foot">
+            <div className="build-drawer__sel">
+              <span className="build-drawer__sel-label">{isTh ? 'กำลังเลือก :' : 'Selected:'}</span>
+              <strong className="build-drawer__sel-name">
+                {tab === 'islands'
+                  ? isTh
+                    ? 'จัดการเกาะลอยฟ้า'
+                    : 'Floating Islands'
+                  : catalogName(focusedItem, lang)}
+              </strong>
+            </div>
+
+            {tab === 'islands' ? (
+              <button
+                type="button"
+                className="btn btn--primary build-place-cta"
+                disabled={stats.islands >= limits.islands}
+                onClick={props.onAddIsland}
+              >
+                {isTh ? 'เพิ่มเกาะ' : 'Add Isle'}
+              </button>
+            ) : activeItem ? (
+              <button
+                type="button"
+                className="btn btn--primary build-place-cta"
+                onClick={props.onCancelPlacement}
+              >
+                {isTh ? 'เสร็จสิ้น' : 'Done'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--primary build-place-cta"
+                onClick={() => {
+                  const unlocked = isItemUnlocked(focusedItem.lockedKey, props.unlockedItems)
+                  if (!unlocked) props.onOpenShop()
+                  else props.onSelectItem(focusedItem)
+                }}
+              >
+                {isTh ? 'วาง' : 'Place'}
+              </button>
+            )}
+          </footer>
+        </section>
+      </aside>
+    </>
   )
 }

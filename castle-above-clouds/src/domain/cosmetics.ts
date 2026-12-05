@@ -1,4 +1,4 @@
-import type { CosmeticItem } from '../sql/types'
+import type { CosmeticItem, WorldSnapshot } from '../sql/types'
 
 export const ECONOMY = {
   startingStardust: 120,
@@ -85,9 +85,95 @@ export const STARDUST_SHOP: CosmeticItem[] = [
     label: 'Astral Sky Dragon',
     thaiLabel: 'มังกรลอยฟ้าบินวนปราสาท',
     cost: 260,
+    currency: 'stardust',
     rarity: 'legendary',
     description: 'มังกรแฟนตาซีกระพือปีกบินวนเป็นวงกว้างรอบปราสาทพร้อมเขาและเกล็ดคริสตัลเรืองแสง',
     previewColor: '#c06eff',
+  },
+  // Phase 2 Premium Island Biomes & Mythic 3D Cosmetics (Astral Gems)
+  {
+    key: 'biome:crystal',
+    category: 'biome',
+    kind: 'crystal',
+    label: 'Crystal Spire Isle Biome',
+    thaiLabel: 'ธีมเกาะคริสตัลเรืองแสง',
+    cost: 45,
+    currency: 'gems',
+    rarity: 'legendary',
+    description: 'เปลี่ยนพื้นผิวเกาะและหน้าผาใต้เกาะเป็นคริสตัลสีฟ้าอมม่วงสะท้อนแสงดาว',
+    previewColor: '#66f0ff',
+  },
+  {
+    key: 'biome:sakura',
+    category: 'biome',
+    kind: 'sakura',
+    label: 'Sakura Blossom Isle Biome',
+    thaiLabel: 'ธีมเกาะซากุระลอยฟ้า',
+    cost: 45,
+    currency: 'gems',
+    rarity: 'legendary',
+    description: 'เปลี่ยนเกาะเป็นทุ่งหญ้าชมพูซากุระและหินอ่อนอ่อนละมุน เหมาะกับเกาะของขวัญ',
+    previewColor: '#ff9ad5',
+  },
+  {
+    key: 'biome:glacier',
+    category: 'biome',
+    kind: 'glacier',
+    label: 'Frost Glacier Isle Biome',
+    thaiLabel: 'ธีมเกาะธารน้ำแข็ง',
+    cost: 50,
+    currency: 'gems',
+    rarity: 'legendary',
+    description: 'พื้นหิมะขาวบริสุทธิ์พร้อมผลึกน้ำแข็งใต้ผาสะท้อนแสงออโรร่า',
+    previewColor: '#a8e6ff',
+  },
+  {
+    key: 'biome:obsidian',
+    category: 'biome',
+    kind: 'obsidian',
+    label: 'Volcanic Obsidian Biome',
+    thaiLabel: 'ธีมเกาะภูเขาไฟออบซิเดียน',
+    cost: 55,
+    currency: 'gems',
+    rarity: 'mythic',
+    description: 'ผาหินออบซิเดียนดำเข้มพร้อมรอยแยกเรืองแสงลาวาสีทองแดงใต้เกาะ',
+    previewColor: '#ff6b35',
+  },
+  {
+    key: 'decor:star_orrery',
+    category: 'decoration',
+    kind: 'star_orrery',
+    label: 'Starlight Orrery',
+    thaiLabel: 'วงแหวนดาราจักรจำลอง',
+    cost: 65,
+    currency: 'gems',
+    rarity: 'legendary',
+    description: 'เครื่องจำลองระบบดาวเคราะห์ทองเหลือง-คริสตัลหมุนซ้อน 3 วงโคจรเหนือปราสาท',
+    previewColor: '#ffd978',
+  },
+  {
+    key: 'decor:sky_phoenix',
+    category: 'decoration',
+    kind: 'sky_phoenix',
+    label: 'Celestial Sky Phoenix',
+    thaiLabel: 'ฟีนิกซ์เพลิงดารา',
+    cost: 75,
+    currency: 'gems',
+    rarity: 'mythic',
+    description: 'นกฟีนิกซ์ปีกเพลิงสีทอง-ส้มกระพือปีกบินวนเหนือยอดหอคอยพร้อมประกายไฟ',
+    previewColor: '#ff8a3d',
+  },
+  {
+    key: 'decor:astral_whale',
+    category: 'decoration',
+    kind: 'astral_whale',
+    label: 'Astral Cloud Whale',
+    thaiLabel: 'วาฬดาราลอยฟ้า',
+    cost: 90,
+    currency: 'gems',
+    rarity: 'mythic',
+    description: 'วาฬยักษ์แห่งทะเลเมฆว่ายวนรอบเกาะอย่างสง่างามพร้อมออร่าแสงเหนือ',
+    previewColor: '#7be8ff',
   },
 ]
 
@@ -104,12 +190,98 @@ export function canPurchaseCosmetic(
   itemKey: string,
   balance: number,
   unlockedItems: readonly string[],
+  gemsBalance = 0,
 ): { ok: boolean; error?: string; item?: CosmeticItem } {
   const item = getCosmeticByKey(itemKey)
   if (!item) return { ok: false, error: 'ไม่พบไอเท็มนี้ในร้าน Stardust' }
   if (unlockedItems.includes(item.key)) return { ok: false, error: 'คุณปลดล็อกไอเท็มนี้ไปแล้ว' }
+  if (item.currency === 'gems') {
+    if (gemsBalance < item.cost) {
+      return { ok: false, error: `Astral Gems ไม่พอ (ต้องการ ${item.cost} 💎, มีอยู่ ${gemsBalance} 💎)` }
+    }
+    return { ok: true, item }
+  }
   if (balance < item.cost) {
     return { ok: false, error: `Stardust ไม่พอ (ต้องการ ${item.cost} ✨, มีอยู่ ${balance} ✨)` }
   }
   return { ok: true, item }
+}
+
+const COSMETIC_BY_DECOR = new Map<string, CosmeticItem>(
+  STARDUST_SHOP.filter((c) => c.category === 'decoration').map((c) => [c.kind.toLowerCase(), c]),
+)
+const COSMETIC_BY_ROOF = new Map<string, CosmeticItem>(
+  STARDUST_SHOP.filter((c) => c.category === 'roof').map((c) => [c.kind.toLowerCase(), c]),
+)
+const COSMETIC_BY_WEATHER = new Map<string, CosmeticItem>(
+  STARDUST_SHOP.filter((c) => c.category === 'weather').map((c) => [c.kind.toLowerCase(), c]),
+)
+const COSMETIC_BY_BIOME = new Map<string, CosmeticItem>(
+  STARDUST_SHOP.filter((c) => c.category === 'biome').map((c) => [c.kind.toLowerCase(), c]),
+)
+const COSMETIC_BY_LITERAL = new Map<string, CosmeticItem>(
+  STARDUST_SHOP.flatMap((c) => [
+    [c.kind.toLowerCase(), c],
+    [c.key.toLowerCase(), c],
+  ]),
+)
+
+/**
+ * Scan single-quoted SQL string literals for locked cosmetic identifiers
+ * (used for early validation of Living Trigger SQL and Magic Wand output).
+ */
+export function findLockedCosmeticsInSql(
+  rawSql: string,
+  unlockedItems: readonly string[] = [],
+): CosmeticItem[] {
+  const found = new Map<string, CosmeticItem>()
+  const literalRegex = /'((?:''|[^'])*)'/g
+  let match: RegExpExecArray | null
+  while ((match = literalRegex.exec(rawSql)) !== null) {
+    const val = match[1].replace(/''/g, "'").trim().toLowerCase()
+    const item = COSMETIC_BY_LITERAL.get(val)
+    if (item && !isItemUnlocked(item.key, unlockedItems)) {
+      found.set(item.key, item)
+    }
+  }
+  return Array.from(found.values())
+}
+
+/**
+ * Inspect an entire world snapshot (weather, biome, decorations, building roofs, and
+ * Living Trigger SQL actions) and return every locked Stardust Shop cosmetic
+ * that the player has not unlocked yet.
+ */
+export function findLockedCosmeticsInSnapshot(
+  snapshot: WorldSnapshot,
+  unlockedItems: readonly string[] = [],
+): CosmeticItem[] {
+  const locked = new Map<string, CosmeticItem>()
+  const recordIfLocked = (item: CosmeticItem | undefined) => {
+    if (item && !isItemUnlocked(item.key, unlockedItems)) {
+      locked.set(item.key, item)
+    }
+  }
+
+  const weather = String(snapshot.meta?.weather ?? '').trim().toLowerCase()
+  recordIfLocked(COSMETIC_BY_WEATHER.get(weather))
+
+  const biome = String(snapshot.meta?.biome ?? '').trim().toLowerCase()
+  recordIfLocked(COSMETIC_BY_BIOME.get(biome))
+
+  for (const d of snapshot.decorations ?? []) {
+    recordIfLocked(COSMETIC_BY_DECOR.get(String(d.kind ?? '').trim().toLowerCase()))
+  }
+
+  for (const b of snapshot.buildings ?? []) {
+    recordIfLocked(COSMETIC_BY_ROOF.get(String(b.roof_color ?? '').trim().toLowerCase()))
+  }
+
+  for (const tr of snapshot.triggers ?? []) {
+    for (const item of findLockedCosmeticsInSql(tr.sql_action ?? '', unlockedItems)) {
+      locked.set(item.key, item)
+    }
+  }
+
+  return Array.from(locked.values())
 }

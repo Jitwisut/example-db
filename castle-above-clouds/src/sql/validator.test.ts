@@ -97,4 +97,65 @@ describe('World snapshot quota & integrity validator', () => {
     expect(validateSafeWorldSql('ATTACH DATABASE "x.db" AS x;').ok).toBe(false)
     expect(validateSafeWorldSql('DELETE FROM users;').ok).toBe(false)
   })
+
+  it('rejects locked Stardust cosmetics in snapshots and SQL when unlockedItems is checked', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const withEclipse = { ...snap, meta: { ...snap.meta, weather: 'eclipse' as const } }
+    expect(validateSnapshot(withEclipse, [], { unlockedItems: [] }).ok).toBe(false)
+    expect(validateSnapshot(withEclipse, [], { unlockedItems: ['weather:eclipse'] }).ok).toBe(true)
+
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, 'sky_dragon');", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, 'sky_dragon');", 6, {
+        unlockedItems: ['decor:sky_dragon'],
+      }).ok,
+    ).toBe(true)
+    // Harmless building name containing the word "Crystal" must not false-positive
+    expect(
+      validateSafeWorldSql("UPDATE buildings SET name = 'Crystal Keep' WHERE id = 1;", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(true)
+
+    const withCrystalBiome = { ...snap, meta: { ...snap.meta, biome: 'crystal' as const } }
+    expect(validateSnapshot(withCrystalBiome, [], { unlockedItems: [] }).ok).toBe(false)
+    expect(validateSnapshot(withCrystalBiome, [], { unlockedItems: ['biome:crystal'] }).ok).toBe(true)
+  })
+
+  it('validates 3D Link-in-Bio world_pins and blocks unsafe URL schemes', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const validPins = {
+      ...snap,
+      pins: [{ id: 1, building_id: snap.buildings[0].id, label: 'Portfolio', url: 'https://example.com/me', icon: 'link' }],
+    }
+    expect(validateSnapshot(validPins, []).ok).toBe(true)
+
+    const xssPins = {
+      ...snap,
+      pins: [{ id: 1, building_id: snap.buildings[0].id, label: 'Bad', url: 'javascript:alert(1)', icon: 'link' }],
+    }
+    expect(validateSnapshot(xssPins, []).ok).toBe(false)
+
+    const httpPins = {
+      ...snap,
+      pins: [{ id: 1, building_id: snap.buildings[0].id, label: 'Insecure', url: 'http://example.com', icon: 'link' }],
+    }
+    expect(validateSnapshot(httpPins, []).ok).toBe(false)
+
+    expect(
+      validateSafeWorldSql("INSERT INTO world_pins (building_id, label, url) VALUES (1, 'GitHub', 'https://github.com');").ok,
+    ).toBe(true)
+  })
 })

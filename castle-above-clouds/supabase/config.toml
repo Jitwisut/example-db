@@ -1,0 +1,7 @@
+project_id = "castle-above-clouds"
+
+[functions.topup-webhook]
+verify_jwt = false
+
+[functions.world-og]
+verify_jwt = false

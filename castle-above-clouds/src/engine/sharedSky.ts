@@ -27,7 +27,7 @@ function buildMiniSkyShuttle(accentColor: string, TEX: TextureBundle): THREE.Gro
   // Gondola
   g.add(box(0.45, 0.22, 1.0, hullMat, 0, -0.35, 0, false))
   // Dirigible envelope
-  const env = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), balloonMat)
+  const env = new THREE.Mesh(new THREE.SphereGeometry(0.42, 24, 16), balloonMat)
   env.scale.set(0.75, 0.65, 1.75)
   env.position.y = 0.25
   g.add(env)
@@ -72,7 +72,7 @@ function buildWorldLodGroup(
   const mainIsl = snap.islands[0] ?? { id: 1, radius: 6.5, seed: 101 }
   const r = Math.max(3.2, Math.min(7.5, (Number(mainIsl.radius) || 6.5) * 0.72))
   const seed = Number(mainIsl.seed) || node.rank * 73
-  const rad = outline(r, seed, 24)
+  const rad = outline(r, seed, 72)
 
   const primaryRoof = snap.buildings[0]?.roof_color ?? 'red'
   const primaryRoofMat = mats.createRoofMaterial(primaryRoof)
@@ -124,7 +124,7 @@ function buildWorldLodGroup(
 
     if (hasRuneRing) {
       const rr = new THREE.Mesh(
-        new THREE.TorusGeometry(r * 1.18, 0.06, 6, 36),
+        new THREE.TorusGeometry(r * 1.18, 0.06, 8, 72),
         new THREE.MeshBasicMaterial({ color: '#f2c27b', transparent: true, opacity: 0.7, toneMapped: false }),
       )
       rr.rotation.x = Math.PI / 2
@@ -152,7 +152,7 @@ function buildWorldLodGroup(
   // ---------- TIER 1 (Mid LOD 48..95): Iconic spire silhouette + glow ----------
   const mid = new THREE.Group()
   const rockMid = new THREE.Mesh(
-    new THREE.ConeGeometry(r, r * 1.25, 10),
+    new THREE.ConeGeometry(r, r * 1.25, 32),
     new THREE.MeshStandardMaterial({ color: '#555c6e', roughness: 0.95 }),
   )
   rockMid.rotation.x = Math.PI
@@ -273,7 +273,7 @@ export class SharedSkyManager {
         const item = this.items.get(worldId)
         if (!item) continue
         const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(6.4, isHighlighted ? 0.14 : 0.08, 6, 42),
+          new THREE.TorusGeometry(6.4, isHighlighted ? 0.14 : 0.08, 8, 96),
           new THREE.MeshBasicMaterial({
             color: col,
             transparent: true,

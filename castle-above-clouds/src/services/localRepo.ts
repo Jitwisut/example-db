@@ -1,21 +1,40 @@
 import { ECONOMY, canPurchaseCosmetic } from '../domain/cosmetics'
 import { computeEloUpdate, eloToSkyAltitude } from '../domain/elo'
+import {
+  ACTIVE_SEASON_DEFAULT,
+  TOPUP_PACKAGES,
+  UTILITY_PACKS,
+  computeBlueprintRevenueSplit,
+  computePackageGems,
+  getPaidLanternSpec,
+} from '../domain/wallet'
 import type {
   ActionLogRow,
+  BlueprintItem,
   Challenge,
   ChallengeEntry,
   ChallengeStatus,
+  ContentReport,
+  ContentReportStatus,
+  ContentReportTarget,
   DuelMatchup,
   DuelVoteResult,
   GuestLantern,
   Profile,
   PublishedWorld,
+  SeasonInfo,
+  SeasonProgress,
   SkyBridge,
   SkyBridgeType,
   SkyGuild,
   SkyGuildMember,
+  TopUpOrder,
+  TopUpPackage,
+  WalletCurrency,
+  WalletLedgerEntry,
   WeatherPreset,
   WorldSnapshot,
+  WorldTrophy,
 } from '../sql/types'
 import { computeWorldStats, validateChallengeEntry, validateSnapshot } from '../sql/validator'
 import {
@@ -24,6 +43,7 @@ import {
   type CreateChallengeInput,
   type CreateSkyGuildInput,
   type DraftBundle,
+  type PublishBlueprintInput,
   type ReleaseLanternInput,
   type SaveWorldInput,
   sanitizeSlug,
@@ -48,6 +68,14 @@ const KEYS = {
   bridges: 'cac_local_bridges_v3',
   guilds: 'cac_local_guilds_v3',
   draft: 'cac_local_draft_v1',
+  reports: 'cac_local_reports_v1',
+  orders: 'cac_local_orders_v1',
+  ledger: 'cac_local_ledger_v1',
+  redeems: 'cac_local_redeems_v1',
+  trophies: 'cac_local_trophies_v1',
+  seasonProgress: 'cac_local_season_progress_v1',
+  blueprints: 'cac_local_blueprints_v1',
+  blueprintBuys: 'cac_local_blueprint_buys_v1',
 }
 
 interface StoredUser {
@@ -67,6 +95,9 @@ interface StoredEntry {
   losses: number
   matches: number
   submitted_at: string
+  submitted_snapshot?: WorldSnapshot
+  submitted_weather?: WeatherPreset
+  submitted_stats?: PublishedWorld['stats']
 }
 
 interface StoredVote {
@@ -709,11 +740,53 @@ export class LocalRepository implements CloudRepository {
       display_name: p.display_name,
       avatar_url: p.avatar_url ?? null,
       stardust: typeof p.stardust === 'number' ? p.stardust : ECONOMY.startingStardust,
+      gems: typeof p.gems === 'number' ? p.gems : 0,
+      ai_credits: typeof p.ai_credits === 'number' ? p.ai_credits : 0,
+      max_world_slots: typeof p.max_world_slots === 'number' ? p.max_world_slots : 2,
+      first_topup_claimed: Boolean(p.first_topup_claimed),
+      creator_credits: typeof p.creator_credits === 'number' ? p.creator_credits : 0,
       unlocked_items: Array.isArray(p.unlocked_items) ? p.unlocked_items : [],
       badges: Array.isArray(p.badges) ? p.badges : [],
       is_admin: Boolean(p.is_admin),
       created_at: p.created_at ?? new Date().toISOString(),
     }
+  }
+
+  private appendLedger(
+    userId: string,
+    currency: WalletCurrency,
+    delta: number,
+    balanceAfter: number,
+    reason: string,
+    refId?: string | null,
+  ) {
+    const all = this.readJson<Array<WalletLedgerEntry & { user_id: string }>>(KEYS.ledger, [])
+    all.unshift({
+      id: uid('led'),
+      user_id: userId,
+      currency,
+      delta,
+      balance_after: balanceAfter,
+      reason,
+      ref_id: refId ?? null,
+      created_at: new Date().toISOString(),
+    })
+    this.writeJson(KEYS.ledger, all.slice(0, 200))
+  }
+
+  private grantSeasonXpLocal(userId: string, xp: number) {
+    if (xp <= 0) return
+    const map = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
+    const cur = map[userId] ?? {
+      season_id: ACTIVE_SEASON_DEFAULT.id,
+      xp: 0,
+      has_premium: false,
+      claimed_free_levels: [],
+      claimed_premium_levels: [],
+    }
+    cur.xp += xp
+    map[userId] = cur
+    this.writeJson(KEYS.seasonProgress, map)
   }
 
   private persistProfile(profile: Profile) {
@@ -852,7 +925,9 @@ export class LocalRepository implements CloudRepository {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนบันทึกขึ้นออนไลน์')
 
-    const check = validateSnapshot(input.snapshot, input.actionLog)
+    const check = validateSnapshot(input.snapshot, input.actionLog, {
+      unlockedItems: session.profile.unlocked_items,
+    })
     if (!check.ok) throw new Error(check.errors[0])
 
     const slug = sanitizeSlug(input.slug)
@@ -868,6 +943,13 @@ export class LocalRepository implements CloudRepository {
     )
 
     const prev = existingIdx >= 0 ? worlds[existingIdx] : null
+    if (!prev) {
+      const ownedCount = worlds.filter((w) => w.owner_id === session.userId).length
+      const maxSlots = session.profile.max_world_slots ?? 2
+      if (ownedCount >= maxSlots) {
+        throw new Error(`World slot limit reached (${maxSlots} slots)`)
+      }
+    }
     const record: PublishedWorld = {
       id: prev ? prev.id : uid('world'),
       owner_id: session.userId,
@@ -881,6 +963,8 @@ export class LocalRepository implements CloudRepository {
       stats: check.stats,
       thumbnail_data_url: input.thumbnailDataUrl ?? prev?.thumbnail_data_url ?? null,
       is_public: input.isPublic,
+      gift_meta: input.giftMeta !== undefined ? input.giftMeta : (prev?.gift_meta ?? null),
+      trophies: prev?.trophies ?? [],
       visit_count: prev ? prev.visit_count : 0,
       elo_rating: prev?.elo_rating ?? 1200,
       crown_rank: prev?.crown_rank ?? null,
@@ -955,6 +1039,31 @@ export class LocalRepository implements CloudRepository {
     if (!target) throw new Error('ไม่พบเกาะสาธารณะนี้')
 
     const session = await this.getSession()
+    const tier = input.tier ?? 'standard'
+    const spec = getPaidLanternSpec(tier)
+    let creatorReward = 0
+    if (tier !== 'standard') {
+      if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนส่งโคมพรีเมียม')
+      const curGems = session.profile.gems ?? 0
+      if (curGems < spec.costGems) throw new Error('Not enough Astral Gems')
+      const nextGems = curGems - spec.costGems
+      this.persistProfile({ ...session.profile, gems: nextGems })
+      this.appendLedger(session.userId, 'gems', -spec.costGems, nextGems, 'premium_lantern', worldId)
+
+      if (target.owner_id !== session.userId && spec.creatorStardustReward > 0) {
+        creatorReward = spec.creatorStardustReward
+        const users = this.readJson<StoredUser[]>(KEYS.users, [])
+        const ownerUser = users.find((u) => u.id === target.owner_id)
+        if (ownerUser) {
+          ownerUser.profile = this.normalizeProfile(ownerUser.profile)
+          ownerUser.profile.stardust += creatorReward
+          ownerUser.profile.creator_credits = (ownerUser.profile.creator_credits ?? 0) + creatorReward
+          this.writeJson(KEYS.users, users)
+          this.appendLedger(ownerUser.id, 'stardust', creatorReward, ownerUser.profile.stardust, 'lantern_tip_received', worldId)
+        }
+      }
+    }
+
     const all = this.readJson<GuestLantern[]>(KEYS.lanterns, [])
     const existingCount = all.filter((l) => l.world_id === worldId).length
 
@@ -965,6 +1074,9 @@ export class LocalRepository implements CloudRepository {
       author_user_id: session?.userId ?? null,
       message: input.message.trim(),
       color: input.color || 'warm',
+      tier,
+      gems_spent: spec.costGems,
+      creator_reward_stardust: creatorReward,
       orbit_angle: (existingCount * 1.45 + Math.random() * 0.5) % (Math.PI * 2),
       orbit_height: 5.0 + (existingCount % 5) * 1.15,
       created_at: new Date().toISOString(),
@@ -1014,7 +1126,15 @@ export class LocalRepository implements CloudRepository {
       .map((e) => {
         const w = worldMap.get(e.world_id)
         if (!w || !w.is_public) return null
-        return { ...e, world: w }
+        const frozenWorld: PublishedWorld = e.submitted_snapshot
+          ? {
+              ...w,
+              snapshot: e.submitted_snapshot,
+              weather: e.submitted_weather ?? e.submitted_snapshot.meta.weather,
+              stats: e.submitted_stats ?? computeWorldStats(e.submitted_snapshot),
+            }
+          : w
+        return { ...e, world: frozenWorld }
       })
       .filter((x): x is ChallengeEntry => Boolean(x))
       .sort((a, b) => b.elo_rating - a.elo_rating || b.wins - a.wins)
@@ -1049,6 +1169,15 @@ export class LocalRepository implements CloudRepository {
       (e) => e.challenge_id === challengeId && e.owner_id === session.userId,
     )
 
+    const frozenSnapshot = JSON.parse(JSON.stringify(world.snapshot)) as WorldSnapshot
+    const frozenStats = computeWorldStats(frozenSnapshot)
+    const frozenWorld: PublishedWorld = {
+      ...world,
+      snapshot: frozenSnapshot,
+      weather: world.weather,
+      stats: frozenStats,
+    }
+
     let stardustAwarded = 0
     let saved: StoredEntry
     if (existingIdx >= 0) {
@@ -1056,6 +1185,9 @@ export class LocalRepository implements CloudRepository {
         ...allEntries[existingIdx],
         world_id: world.id,
         submitted_at: new Date().toISOString(),
+        submitted_snapshot: frozenSnapshot,
+        submitted_weather: world.weather,
+        submitted_stats: frozenStats,
       }
       allEntries[existingIdx] = saved
     } else {
@@ -1069,6 +1201,9 @@ export class LocalRepository implements CloudRepository {
         losses: 0,
         matches: 0,
         submitted_at: new Date().toISOString(),
+        submitted_snapshot: frozenSnapshot,
+        submitted_weather: world.weather,
+        submitted_stats: frozenStats,
       }
       allEntries.push(saved)
       stardustAwarded = ECONOMY.rewardSubmitChallenge
@@ -1076,7 +1211,7 @@ export class LocalRepository implements CloudRepository {
     }
 
     this.writeJson(KEYS.entries, allEntries)
-    return { entry: { ...saved, world }, stardustAwarded }
+    return { entry: { ...saved, world: frozenWorld }, stardustAwarded }
   }
 
   async getNextDuelMatchup(challengeId: string, recentPairKeys: string[] = []): Promise<DuelMatchup | null> {
@@ -1178,6 +1313,8 @@ export class LocalRepository implements CloudRepository {
     if (session && award > 0) {
       newBalance = session.profile.stardust + award
       this.persistProfile({ ...session.profile, stardust: newBalance })
+      this.appendLedger(session.userId, 'stardust', award, newBalance, 'duel_vote', challengeId)
+      this.grantSeasonXpLocal(session.userId, 25)
     }
 
     return {
@@ -1202,12 +1339,24 @@ export class LocalRepository implements CloudRepository {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนปลดล็อกของแต่งจากร้าน Stardust')
 
-    const check = canPurchaseCosmetic(itemKey, session.profile.stardust, session.profile.unlocked_items)
+    const check = canPurchaseCosmetic(
+      itemKey,
+      session.profile.stardust,
+      session.profile.unlocked_items,
+      session.profile.gems ?? 0,
+    )
     if (!check.ok || !check.item) throw new Error(check.error ?? 'ไม่สามารถปลดล็อกได้')
 
-    const nextStardust = session.profile.stardust - check.item.cost
     const nextUnlocked = [...session.profile.unlocked_items, check.item.key]
+    if (check.item.currency === 'gems') {
+      const nextGems = (session.profile.gems ?? 0) - check.item.cost
+      this.persistProfile({ ...session.profile, gems: nextGems, unlocked_items: nextUnlocked })
+      this.appendLedger(session.userId, 'gems', -check.item.cost, nextGems, 'unlock_cosmetic', check.item.key)
+      return { stardust: session.profile.stardust, unlocked_items: nextUnlocked }
+    }
+    const nextStardust = session.profile.stardust - check.item.cost
     this.persistProfile({ ...session.profile, stardust: nextStardust, unlocked_items: nextUnlocked })
+    this.appendLedger(session.userId, 'stardust', -check.item.cost, nextStardust, 'unlock_cosmetic', check.item.key)
     return { stardust: nextStardust, unlocked_items: nextUnlocked }
   }
 
@@ -1268,20 +1417,37 @@ export class LocalRepository implements CloudRepository {
     const users = this.readJson<StoredUser[]>(KEYS.users, [])
     const payouts = [ECONOMY.rewardChampionTop1, ECONOMY.rewardChampionTop2, ECONOMY.rewardChampionTop3]
 
+    const trophies = this.readJson<WorldTrophy[]>(KEYS.trophies, [])
     top3.forEach((entry, idx) => {
       const rank = idx + 1
+      const trophyTitle = `Top #${rank} · ${ch.title}`
       const w = worlds.find((x) => x.id === entry.world_id)
-      if (w) w.crown_rank = rank
+      if (w) {
+        w.crown_rank = rank
+        const trophy: WorldTrophy = {
+          id: uid('trophy'),
+          world_id: w.id,
+          challenge_id: ch.id,
+          rank,
+          title: trophyTitle,
+          awarded_at: new Date().toISOString(),
+        }
+        if (!trophies.some((t) => t.challenge_id === ch.id && t.world_id === w.id)) {
+          trophies.unshift(trophy)
+        }
+        w.trophies = trophies.filter((t) => t.world_id === w.id)
+      }
       const u = users.find((x) => x.id === entry.owner_id)
       if (u) {
         u.profile = this.normalizeProfile(u.profile)
         u.profile.stardust += payouts[idx]
-        u.profile.badges = [...u.profile.badges, `Top #${rank} · ${ch.title}`]
+        u.profile.badges = [...u.profile.badges, trophyTitle]
         if (session.userId === u.id) {
           this.persistProfile(u.profile)
         }
       }
     })
+    this.writeJson(KEYS.trophies, trophies)
 
     if (top3[0]) {
       ch.winner_world_id = top3[0].world_id
@@ -1484,13 +1650,396 @@ export class LocalRepository implements CloudRepository {
               : 20
 
     const session = await this.getSession()
-    if (!session) return { stardustAwarded: reward, newBalance: reward }
+    // Guests have no balance to credit: report nothing rather than a reward they never receive
+    if (!session) return { stardustAwarded: 0, newBalance: 0 }
 
     const updated = this.normalizeProfile({
       ...session.profile,
       stardust: session.profile.stardust + reward,
     })
     this.persistProfile(updated)
+    this.appendLedger(session.userId, 'stardust', reward, updated.stardust, 'blitz_match_reward')
+    this.grantSeasonXpLocal(session.userId, 40)
     return { stardustAwarded: reward, newBalance: updated.stardust }
+  }
+
+  /* ==================== PRODUCTION TRUST, MODERATION & PDPA ==================== */
+
+  async listPublicWorldSummaries(sort: 'recent' | 'popular' | 'elo' = 'popular', limit = 40): Promise<PublishedWorld[]> {
+    const list = await this.listPublicWorlds(sort)
+    return list.slice(0, limit)
+  }
+
+  async reportContent(targetType: ContentReportTarget, targetId: string, reason: string): Promise<ContentReport> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนแจ้งรายงาน')
+    const clean = reason.trim()
+    if (clean.length < 3 || clean.length > 300) throw new Error('กรุณาระบุเหตุผล 3–300 ตัวอักษร')
+    const reports = this.readJson<ContentReport[]>(KEYS.reports, [])
+    const rep: ContentReport = {
+      id: uid('rep'),
+      reporter_id: session.userId,
+      target_type: targetType,
+      target_id: targetId,
+      reason: clean,
+      status: 'open',
+      created_at: new Date().toISOString(),
+    }
+    reports.unshift(rep)
+    this.writeJson(KEYS.reports, reports)
+    return rep
+  }
+
+  async listContentReports(): Promise<ContentReport[]> {
+    return this.readJson<ContentReport[]>(KEYS.reports, [])
+  }
+
+  async resolveContentReport(
+    reportId: string,
+    status: Exclude<ContentReportStatus, 'open'>,
+    note?: string,
+  ): Promise<void> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) throw new Error('Admin privileges required')
+    const reports = this.readJson<ContentReport[]>(KEYS.reports, [])
+    const target = reports.find((r) => r.id === reportId)
+    if (!target) throw new Error('ไม่พบรายการรายงาน')
+    target.status = status
+    target.resolution_note = note ?? null
+    target.resolved_at = new Date().toISOString()
+    this.writeJson(KEYS.reports, reports)
+  }
+
+  async deleteMyAccountData(): Promise<{ deleted: boolean; worldsRemoved: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const removed = worlds.filter((w) => w.owner_id === session.userId).length
+    this.writeJson(KEYS.worlds, worlds.filter((w) => w.owner_id !== session.userId))
+    const lanterns = this.readJson<GuestLantern[]>(KEYS.lanterns, [])
+    this.writeJson(KEYS.lanterns, lanterns.filter((l) => l.author_user_id !== session.userId))
+    const users = this.readJson<StoredUser[]>(KEYS.users, [])
+    this.writeJson(KEYS.users, users.filter((u) => u.id !== session.userId))
+    await this.signOut()
+    return { deleted: true, worldsRemoved: removed }
+  }
+
+  /* ==================== WALLET, TOP-UP & UTILITY PACKS ==================== */
+
+  async listTopUpPackages(): Promise<TopUpPackage[]> {
+    return TOPUP_PACKAGES
+  }
+
+  async createTopUpCheckout(packageId: string): Promise<TopUpOrder> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนเติมเงิน')
+    const pkg = TOPUP_PACKAGES.find((p) => p.id === packageId)
+    if (!pkg) throw new Error('ไม่พบแพ็กเกจนี้')
+
+    const isFirst = !session.profile.first_topup_claimed
+    const totalGems = computePackageGems(pkg, isFirst)
+    const now = new Date().toISOString()
+    const order: TopUpOrder = {
+      id: uid('ord'),
+      user_id: session.userId,
+      package_id: pkg.id,
+      provider: 'local_sim',
+      amount_thb_satang: pkg.priceThbSatang,
+      gems_expected: pkg.gemsAmount + pkg.bonusGems,
+      gems_credited: totalGems,
+      status: 'paid',
+      created_at: now,
+      paid_at: now,
+    }
+    const orders = this.readJson<TopUpOrder[]>(KEYS.orders, [])
+    orders.unshift(order)
+    this.writeJson(KEYS.orders, orders)
+
+    const nextGems = (session.profile.gems ?? 0) + totalGems
+    this.persistProfile({
+      ...session.profile,
+      gems: nextGems,
+      first_topup_claimed: true,
+    })
+    this.appendLedger(session.userId, 'gems', totalGems, nextGems, 'topup_paid', order.id)
+    return order
+  }
+
+  async listTopUpOrders(): Promise<TopUpOrder[]> {
+    const session = await this.getSession()
+    if (!session) return []
+    return this.readJson<TopUpOrder[]>(KEYS.orders, []).filter((o) => o.user_id === session.userId)
+  }
+
+  async listWalletLedger(limit = 50): Promise<WalletLedgerEntry[]> {
+    const session = await this.getSession()
+    if (!session) return []
+    return this.readJson<Array<WalletLedgerEntry & { user_id: string }>>(KEYS.ledger, [])
+      .filter((e) => e.user_id === session.userId)
+      .slice(0, limit)
+  }
+
+  async purchaseUtilityPack(packKey: string): Promise<{ gems: number; ai_credits: number; max_world_slots: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const pack = UTILITY_PACKS.find((p) => p.key === packKey)
+    if (!pack) throw new Error('ไม่พบแพ็กเกจนี้')
+    const curGems = session.profile.gems ?? 0
+    if (curGems < pack.costGems) throw new Error('Not enough Astral Gems')
+    const curSlots = session.profile.max_world_slots ?? 2
+    if (pack.grantsWorldSlots && curSlots + pack.grantsWorldSlots > 20) {
+      throw new Error('Maximum world slot limit reached (20)')
+    }
+    const nextGems = curGems - pack.costGems
+    const nextAi = (session.profile.ai_credits ?? 0) + (pack.grantsAiCredits ?? 0)
+    const nextSlots = curSlots + (pack.grantsWorldSlots ?? 0)
+    this.persistProfile({
+      ...session.profile,
+      gems: nextGems,
+      ai_credits: nextAi,
+      max_world_slots: nextSlots,
+    })
+    this.appendLedger(session.userId, 'gems', -pack.costGems, nextGems, 'utility_pack', packKey)
+    if (pack.grantsAiCredits) {
+      this.appendLedger(session.userId, 'ai_credits', pack.grantsAiCredits, nextAi, 'utility_pack', packKey)
+    }
+    return { gems: nextGems, ai_credits: nextAi, max_world_slots: nextSlots }
+  }
+
+  async redeemPromoCode(
+    code: string,
+  ): Promise<{ gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number; message: string }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const clean = code.trim().toUpperCase()
+    const PROMOS: Record<string, { gems: number; stardust: number; ai: number }> = {
+      SKYLAUNCH: { gems: 20, stardust: 100, ai: 10 },
+      CLOUDGIFT: { gems: 15, stardust: 50, ai: 5 },
+    }
+    const reward = PROMOS[clean]
+    if (!reward) throw new Error('Promo code not found or inactive')
+    const claims = this.readJson<string[]>(KEYS.redeems, [])
+    const key = `${session.userId}::${clean}`
+    if (claims.includes(key)) throw new Error('Promo code already redeemed')
+    claims.push(key)
+    this.writeJson(KEYS.redeems, claims)
+
+    const nextGems = (session.profile.gems ?? 0) + reward.gems
+    const nextSd = session.profile.stardust + reward.stardust
+    const nextAi = (session.profile.ai_credits ?? 0) + reward.ai
+    this.persistProfile({ ...session.profile, gems: nextGems, stardust: nextSd, ai_credits: nextAi })
+    if (reward.gems) this.appendLedger(session.userId, 'gems', reward.gems, nextGems, 'promo_code', clean)
+    if (reward.stardust) this.appendLedger(session.userId, 'stardust', reward.stardust, nextSd, 'promo_code', clean)
+    if (reward.ai) this.appendLedger(session.userId, 'ai_credits', reward.ai, nextAi, 'promo_code', clean)
+    return {
+      gemsAwarded: reward.gems,
+      stardustAwarded: reward.stardust,
+      aiCreditsAwarded: reward.ai,
+      message: `Redeemed ${clean}`,
+    }
+  }
+
+  /* ==================== ISLAND TROPHIES & SKY SEASON PASS ==================== */
+
+  async listWorldTrophies(worldId: string): Promise<WorldTrophy[]> {
+    return this.readJson<WorldTrophy[]>(KEYS.trophies, []).filter((t) => t.world_id === worldId)
+  }
+
+  async getActiveSeason(): Promise<{ season: SeasonInfo; progress: SeasonProgress } | null> {
+    const session = await this.getSession()
+    if (!session) {
+      return {
+        season: ACTIVE_SEASON_DEFAULT,
+        progress: {
+          season_id: ACTIVE_SEASON_DEFAULT.id,
+          xp: 0,
+          has_premium: false,
+          claimed_free_levels: [],
+          claimed_premium_levels: [],
+        },
+      }
+    }
+    const map = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
+    const progress = map[session.userId] ?? {
+      season_id: ACTIVE_SEASON_DEFAULT.id,
+      xp: 120, // Give new local demo users starter XP so Level 1 is inspectable immediately
+      has_premium: false,
+      claimed_free_levels: [],
+      claimed_premium_levels: [],
+    }
+    return { season: ACTIVE_SEASON_DEFAULT, progress }
+  }
+
+  async unlockSeasonPass(seasonId: string): Promise<{ gems: number; has_premium: boolean }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const curGems = session.profile.gems ?? 0
+    if (curGems < ACTIVE_SEASON_DEFAULT.pass_cost_gems) throw new Error('Not enough Astral Gems')
+    const map = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
+    const cur = map[session.userId] ?? {
+      season_id: seasonId,
+      xp: 120,
+      has_premium: false,
+      claimed_free_levels: [],
+      claimed_premium_levels: [],
+    }
+    if (cur.has_premium) throw new Error('Season Pass already unlocked')
+    cur.has_premium = true
+    map[session.userId] = cur
+    this.writeJson(KEYS.seasonProgress, map)
+
+    const nextGems = curGems - ACTIVE_SEASON_DEFAULT.pass_cost_gems
+    this.persistProfile({ ...session.profile, gems: nextGems })
+    this.appendLedger(session.userId, 'gems', -ACTIVE_SEASON_DEFAULT.pass_cost_gems, nextGems, 'season_pass', seasonId)
+    return { gems: nextGems, has_premium: true }
+  }
+
+  async claimSeasonReward(
+    seasonId: string,
+    level: number,
+    track: 'free' | 'premium',
+  ): Promise<{ ok: boolean; stardust: number; unlocked_items: string[]; ai_credits: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const tier = ACTIVE_SEASON_DEFAULT.tiers.find((t) => t.level === level)
+    if (!tier) throw new Error('Season level not found')
+
+    const map = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
+    const cur = map[session.userId] ?? {
+      season_id: seasonId,
+      xp: 120,
+      has_premium: false,
+      claimed_free_levels: [],
+      claimed_premium_levels: [],
+    }
+    if (cur.xp < tier.xpRequired) throw new Error('Not enough Season XP')
+
+    let addSd = 0
+    let addAi = 0
+    let addItem: string | undefined
+    if (track === 'free') {
+      if (cur.claimed_free_levels.includes(level)) throw new Error('Reward already claimed')
+      cur.claimed_free_levels = [...cur.claimed_free_levels, level]
+      addSd = tier.freeRewardStardust ?? 0
+    } else {
+      if (!cur.has_premium) throw new Error('Premium Season Pass required')
+      if (cur.claimed_premium_levels.includes(level)) throw new Error('Reward already claimed')
+      cur.claimed_premium_levels = [...cur.claimed_premium_levels, level]
+      addSd = tier.premiumRewardStardust ?? 0
+      addAi = tier.premiumRewardAiCredits ?? 0
+      addItem = tier.premiumRewardItemKey
+    }
+    map[session.userId] = cur
+    this.writeJson(KEYS.seasonProgress, map)
+
+    const nextSd = session.profile.stardust + addSd
+    const nextAi = (session.profile.ai_credits ?? 0) + addAi
+    const nextUnlocked =
+      addItem && !session.profile.unlocked_items.includes(addItem)
+        ? [...session.profile.unlocked_items, addItem]
+        : session.profile.unlocked_items
+    this.persistProfile({ ...session.profile, stardust: nextSd, ai_credits: nextAi, unlocked_items: nextUnlocked })
+    if (addSd) this.appendLedger(session.userId, 'stardust', addSd, nextSd, 'season_reward', `${seasonId}:${track}:${level}`)
+    if (addAi) this.appendLedger(session.userId, 'ai_credits', addAi, nextAi, 'season_reward', `${seasonId}:${track}:${level}`)
+    return { ok: true, stardust: nextSd, unlocked_items: nextUnlocked, ai_credits: nextAi }
+  }
+
+  /* ==================== CREATOR BLUEPRINT MARKETPLACE ==================== */
+
+  private ensureSeedBlueprints(): BlueprintItem[] {
+    const existing = this.readJson<BlueprintItem[]>(KEYS.blueprints, [])
+    if (existing.length > 0) return existing
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const seeded: BlueprintItem[] = worlds.slice(0, 3).map((w, idx) => ({
+      id: `bp_seed_${idx + 1}`,
+      creator_id: w.owner_id,
+      creator_username: w.owner_username,
+      source_world_id: w.id,
+      title: `${w.title} Blueprint`,
+      description: `แบบแปลนสำเร็จรูปจาก @${w.owner_username} พร้อมโครงสร้างปราสาทและของตกแต่งแต่งต่อได้ทันที`,
+      kind: 'island',
+      snapshot: w.snapshot,
+      price_gems: 20 + idx * 15,
+      sales_count: 14 - idx * 3,
+      is_published: true,
+      created_at: w.created_at,
+    }))
+    this.writeJson(KEYS.blueprints, seeded)
+    return seeded
+  }
+
+  async listBlueprints(): Promise<BlueprintItem[]> {
+    const session = await this.getSession()
+    const list = this.ensureSeedBlueprints()
+    const buys = this.readJson<string[]>(KEYS.blueprintBuys, [])
+    return list.map((bp) => ({
+      ...bp,
+      owned: Boolean(session && (bp.creator_id === session.userId || buys.includes(`${session.userId}::${bp.id}`))),
+    }))
+  }
+
+  async publishBlueprint(input: PublishBlueprintInput): Promise<BlueprintItem> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนลงขายแบบแปลน')
+    const check = validateSnapshot(input.snapshot, [], { unlockedItems: session.profile.unlocked_items })
+    if (!check.ok) throw new Error(check.errors[0])
+    const price = Math.max(5, Math.min(2000, Math.round(input.priceGems)))
+    const list = this.ensureSeedBlueprints()
+    const bp: BlueprintItem = {
+      id: uid('bp'),
+      creator_id: session.userId,
+      creator_username: session.profile.username,
+      source_world_id: input.sourceWorldId ?? null,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      kind: input.kind,
+      snapshot: JSON.parse(JSON.stringify(input.snapshot)) as WorldSnapshot,
+      price_gems: price,
+      sales_count: 0,
+      is_published: true,
+      owned: true,
+      created_at: new Date().toISOString(),
+    }
+    list.unshift(bp)
+    this.writeJson(KEYS.blueprints, list)
+    return bp
+  }
+
+  async purchaseBlueprint(blueprintId: string): Promise<{ blueprint: BlueprintItem; gems: number }> {
+    const session = await this.getSession()
+    if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนซื้อแบบแปลน')
+    const list = this.ensureSeedBlueprints()
+    const bp = list.find((b) => b.id === blueprintId)
+    if (!bp) throw new Error('Blueprint not found')
+    if (bp.creator_id === session.userId) throw new Error('Cannot purchase your own blueprint')
+
+    const buys = this.readJson<string[]>(KEYS.blueprintBuys, [])
+    const buyKey = `${session.userId}::${bp.id}`
+    if (buys.includes(buyKey)) throw new Error('Blueprint already purchased')
+
+    const curGems = session.profile.gems ?? 0
+    if (curGems < bp.price_gems) throw new Error('Not enough Astral Gems')
+
+    const { creatorShare } = computeBlueprintRevenueSplit(bp.price_gems)
+    const nextGems = curGems - bp.price_gems
+    this.persistProfile({ ...session.profile, gems: nextGems })
+    this.appendLedger(session.userId, 'gems', -bp.price_gems, nextGems, 'blueprint_buy', bp.id)
+
+    // Credit creator 70% share if creator exists in local users
+    const users = this.readJson<StoredUser[]>(KEYS.users, [])
+    const creator = users.find((u) => u.id === bp.creator_id)
+    if (creator && creatorShare > 0) {
+      creator.profile = this.normalizeProfile(creator.profile)
+      creator.profile.gems = (creator.profile.gems ?? 0) + creatorShare
+      creator.profile.creator_credits = (creator.profile.creator_credits ?? 0) + creatorShare
+      this.writeJson(KEYS.users, users)
+      this.appendLedger(creator.id, 'gems', creatorShare, creator.profile.gems, 'blueprint_sale', bp.id)
+    }
+
+    bp.sales_count += 1
+    buys.push(buyKey)
+    this.writeJson(KEYS.blueprints, list)
+    this.writeJson(KEYS.blueprintBuys, buys)
+    return { blueprint: { ...bp, owned: true }, gems: nextGems }
   }
 }

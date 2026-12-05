@@ -1,7 +1,10 @@
-import { ArrowRight, CheckCircle2, Crown, Eye, SkipForward, Sparkles, Swords } from 'lucide-react'
-import { useEffect } from 'react'
+import { ArrowRight, CircleCheck, Crown, Eye, SkipForward, Sparkles, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
 import { ECONOMY } from '../domain/cosmetics'
+import { challengeTitle } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
 import type { DuelMatchup, DuelVoteResult } from '../sql/types'
+import { IconButton, useBottomInset } from './kit'
 
 interface CloudDuelOverlayProps {
   matchup: DuelMatchup | null
@@ -30,9 +33,16 @@ export function CloudDuelOverlay({
   onExit,
   onOpenShop,
 }: CloudDuelOverlayProps) {
+  const { t, lang } = usePrefs()
+  const voteRef = useRef<HTMLDivElement | null>(null)
+  const resultRef = useRef<HTMLDivElement | null>(null)
+  useBottomInset(voteRef, !result)
+  useBottomInset(resultRef, Boolean(result))
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === '1') onFocusSide('A')
       else if (e.key === '2') onFocusSide('B')
       else if (e.key === '3') onFocusSide('both')
@@ -41,157 +51,108 @@ export function CloudDuelOverlay({
     return () => window.removeEventListener('keydown', onKey)
   }, [onFocusSide])
 
+  const views: { side: 'A' | 'B' | 'both'; label: string; key: string }[] = [
+    { side: 'A', label: t('duel.viewA'), key: '1' },
+    { side: 'B', label: t('duel.viewB'), key: '2' },
+    { side: 'both', label: t('duel.viewBoth'), key: '3' },
+  ]
+
   return (
     <>
-      {/* Top Challenge Theme + Camera Switcher */}
-      <div className="duel-top-banner glass-strong">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '0.2em', color: 'var(--warm)' }}>
-              ⚔️ BLIND 1V1 CLOUD DUEL · ANONYMOUS VOTING
-            </div>
-            <div style={{ fontSize: 13.5, fontWeight: 500, marginTop: 2 }}>
-              {matchup ? matchup.challenge.thai_title : 'กำลังสุ่มคู่ดวลบนทะเลเมฆ...'}
-            </div>
-            {matchup && (
-              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 2 }}>
-                โจทย์: {matchup.challenge.theme_prompt}
-              </div>
-            )}
+      <div className="hud-top panel" role="region" aria-label={t('nav.duel')}>
+        <div className="grow">
+          <div className="eyebrow">{t('duel.eyebrow')}</div>
+          <div className="hud-title">{matchup ? challengeTitle(matchup.challenge, lang) : t('duel.finding')}</div>
+          {matchup ? <div className="hud-meta">{t('duel.theme', { p: matchup.challenge.theme_prompt })}</div> : null}
+        </div>
+        <div className="row">
+          <div className="seg" role="group" aria-label={t('duel.views')}>
+            {views.map((v) => (
+              <button
+                key={v.side}
+                type="button"
+                className="seg__item"
+                aria-pressed={activeSide === v.side}
+                aria-keyshortcuts={v.key}
+                onClick={() => onFocusSide(v.side)}
+              >
+                {v.side === 'both' ? <Eye size={15} aria-hidden="true" /> : null}
+                {v.label}
+                <span className="kbd" aria-hidden="true">
+                  {v.key}
+                </span>
+              </button>
+            ))}
           </div>
-
-          <div className="btn-row">
-            <button
-              className={`dock-tab ${activeSide === 'A' ? 'active' : ''}`}
-              onClick={() => onFocusSide('A')}
-            >
-              [1] ดูเกาะ A
-            </button>
-            <button
-              className={`dock-tab ${activeSide === 'B' ? 'active' : ''}`}
-              onClick={() => onFocusSide('B')}
-            >
-              [2] ดูเกาะ B
-            </button>
-            <button
-              className={`dock-tab ${activeSide === 'both' ? 'active' : ''}`}
-              onClick={() => onFocusSide('both')}
-            >
-              <Eye size={13} /> [3] เทียบคู่
-            </button>
-            <button className="mini-btn" onClick={onExit}>
-              ออก
-            </button>
-          </div>
+          <IconButton label={t('common.leave')} icon={X} ghost onClick={onExit} tipSide="bottom" />
         </div>
       </div>
 
-      {/* Post-Vote Reveal Overlay Card */}
-      {result && (
-        <div className="duel-reveal-card glass-strong">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--ok)', fontWeight: 500 }}>
-            <CheckCircle2 size={18} />
-            <span>บันทึกคะแนน Elo แล้ว! เกาะผู้ชนะลอยสูงขึ้นสู่ {result.winnerAltitudeAfter} m</span>
+      {result ? (
+        <div ref={resultRef} className="hud-bottom hud-bottom--wide panel stack" role="status" style={{ alignItems: 'stretch' }}>
+          <div className="row text-ok" style={{ fontWeight: 600 }}>
+            <CircleCheck size={18} aria-hidden="true" />
+            {t('duel.saved', { alt: result.winnerAltitudeAfter })}
           </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <div
-              style={{
-                padding: 10,
-                borderRadius: 10,
-                border: '1px solid rgba(242, 194, 123, 0.55)',
-                background: 'rgba(242, 194, 123, 0.08)',
-              }}
-            >
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)' }}>👑 WINNER</div>
-              <div style={{ fontFamily: 'var(--serif)', fontSize: 17, fontWeight: 500 }}>{result.winnerTitle}</div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-soft)' }}>
-                @{result.winnerUsername}
+          <div className="vs-grid">
+            <div className="vs-card is-winner">
+              <div className="eyebrow">
+                <Crown size={13} aria-hidden="true" /> {t('duel.winner')}
               </div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--ok)', marginTop: 4 }}>
-                {result.winnerEloBefore} → {result.winnerEloAfter} Elo (+{result.winnerEloAfter - result.winnerEloBefore})
+              <div className="card__title">{result.winnerTitle}</div>
+              <div className="field__hint">@{result.winnerUsername}</div>
+              <div className="num text-ok" style={{ fontSize: 'var(--fs-sm)', marginTop: '0.25rem' }}>
+                {result.winnerEloBefore} → {result.winnerEloAfter} (+{result.winnerEloAfter - result.winnerEloBefore})
               </div>
             </div>
-
-            <div
-              style={{
-                padding: 10,
-                borderRadius: 10,
-                border: '1px solid var(--line)',
-                background: 'rgba(255,255,255,0.03)',
-              }}
-            >
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>CHALLENGER</div>
-              <div style={{ fontFamily: 'var(--serif)', fontSize: 17, fontWeight: 500 }}>{result.loserTitle}</div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-soft)' }}>
-                @{result.loserUsername}
+            <div className="vs-card">
+              <div className="eyebrow" style={{ color: 'var(--ink-3)' }}>
+                {t('duel.challenger')}
               </div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
-                {result.loserEloBefore} → {result.loserEloAfter} Elo
+              <div className="card__title">{result.loserTitle}</div>
+              <div className="field__hint">@{result.loserUsername}</div>
+              <div className="num muted" style={{ fontSize: 'var(--fs-sm)', marginTop: '0.25rem' }}>
+                {result.loserEloBefore} → {result.loserEloAfter}
               </div>
             </div>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--warm-2)' }}>
-              {result.stardustAwarded > 0 ? (
-                <>
-                  ✨ ได้รับ <strong>+{result.stardustAwarded} Stardust</strong> (วันนี้ {result.dailyStardustEarned}/
-                  {ECONOMY.dailyVoteCap} · คงเหลือ {result.newStardustBalance} ✨)
-                </>
-              ) : signedIn ? (
-                <>ครบโควตา Stardust จากการโหวตวันนี้แล้ว ({ECONOMY.dailyVoteCap}/{ECONOMY.dailyVoteCap} ✨)</>
-              ) : (
-                <>ล็อกอินเพื่อสะสม +{ECONOMY.rewardVote} Stardust ทุกครั้งที่ช่วยโหวต!</>
-              )}
-            </div>
-
-            <div className="btn-row">
-              <button className="mini-btn" onClick={onOpenShop}>
-                <Sparkles size={13} /> ร้าน Stardust
+          <div className="row-between">
+            <span className="field__hint" style={{ color: 'var(--brass-2)' }}>
+              {result.stardustAwarded > 0
+                ? t('duel.earned', { n: result.stardustAwarded, d: result.dailyStardustEarned, cap: ECONOMY.dailyVoteCap })
+                : signedIn
+                  ? t('duel.capReached', { cap: ECONOMY.dailyVoteCap })
+                  : t('duel.signInToEarn', { n: ECONOMY.rewardVote })}
+            </span>
+            <div className="row">
+              <button type="button" className="btn btn--ghost" onClick={onOpenShop}>
+                <Sparkles size={15} aria-hidden="true" /> {t('nav.shop')}
               </button>
-              <button className="pill-btn primary" onClick={onNext}>
-                ดวลคู่ถัดไป <ArrowRight size={14} />
+              <button type="button" className="btn btn--primary" onClick={onNext} data-autofocus>
+                {t('duel.next')} <ArrowRight size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
         </div>
-      )}
-
-      {/* Bottom Voting Controls */}
-      {!result && (
-        <div className="visitor-bar glass-strong" style={{ justifyContent: 'center' }}>
+      ) : (
+        <div ref={voteRef} className="hud-bottom panel">
           {loading || !matchup ? (
-            <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-              {loading ? 'กำลังเตรียมเกาะคู่ดวลในทะเลเมฆ...' : 'ยังไม่มีเกาะเข้าประกวดเพียงพอ (ต้องมีอย่างน้อย 2 เกาะ)'}
+            <span className="hud-meta" role="status" style={{ fontSize: 'var(--fs-sm)' }}>
+              {loading ? t('duel.finding') : t('duel.notEnough')}
             </span>
           ) : (
             <>
-              <button
-                className="pill-btn primary"
-                disabled={voting}
-                onClick={() => onVote('A')}
-                style={{ padding: '10px 18px' }}
-              >
-                <Crown size={15} /> โหวตเกาะ A ชนะ
+              <button type="button" className="btn btn--primary btn--lg" disabled={voting} onClick={() => onVote('A')}>
+                <Crown size={17} aria-hidden="true" /> {t('duel.voteA')}
               </button>
-
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--muted)' }}>
-                <Swords size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                {signedIn ? `+${ECONOMY.rewardVote} ✨ Stardust / โหวต` : 'โหวตฟรี · ล็อกอินรับ Stardust'}
+              <span className="hud-meta" style={{ textAlign: 'center' }}>
+                {signedIn ? t('duel.reward', { n: ECONOMY.rewardVote }) : t('duel.rewardGuest')}
               </span>
-
-              <button
-                className="pill-btn primary"
-                disabled={voting}
-                onClick={() => onVote('B')}
-                style={{ padding: '10px 18px' }}
-              >
-                <Crown size={15} /> โหวตเกาะ B ชนะ
+              <button type="button" className="btn btn--primary btn--lg" disabled={voting} onClick={() => onVote('B')}>
+                <Crown size={17} aria-hidden="true" /> {t('duel.voteB')}
               </button>
-
-              <button className="mini-btn" disabled={voting} onClick={onNext}>
-                <SkipForward size={13} /> ข้ามคู่นี้
+              <button type="button" className="btn btn--ghost" disabled={voting} onClick={onNext}>
+                <SkipForward size={15} aria-hidden="true" /> {t('duel.skip')}
               </button>
             </>
           )}

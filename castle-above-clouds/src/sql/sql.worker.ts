@@ -12,6 +12,7 @@ import {
   readSchemaInfo,
   readSnapshot,
   replayActionLog,
+  runGuardedStatements,
   runStatements,
 } from './engine'
 import type { ActionLogRow, SqlParam, TemplateId, WorldSnapshot } from './types'
@@ -19,8 +20,14 @@ import type { ActionLogRow, SqlParam, TemplateId, WorldSnapshot } from './types'
 const sqlReady = initSqlJs({ locateFile: () => wasmUrl })
 
 let db: Database | null = null
-let baseTemplate: TemplateId = 'starter_keep'
+let baseTemplate: TemplateId | WorldSnapshot = 'starter_keep'
 let redoStack: ActionLogRow[] = []
+
+function currentSnapshot(database: Database): WorldSnapshot {
+  const state = readSnapshot(database)
+  if (typeof baseTemplate !== 'string') state.replayBase = baseTemplate
+  return state
+}
 
 function ensureDb(): Database {
   if (!db) throw new Error('SQLite database is not initialized')
@@ -39,6 +46,7 @@ type WorkerRequest =
       source?: ActionLogRow['source']
       summary?: string
       skipLog?: boolean
+      unlockedItems?: string[]
     }
   | { id: number; type: 'query'; sql: string; params?: SqlParam[] }
   | { id: number; type: 'undo' }
@@ -58,7 +66,7 @@ async function handle(req: WorkerRequest) {
       db = createDbFromTemplate(SQL, req.templateId)
       return {
         ok: true,
-        snapshot: readSnapshot(db),
+        snapshot: currentSnapshot(db),
         actionLog: readActionLog(db),
         canUndo: false,
         canRedo: false,
@@ -67,12 +75,13 @@ async function handle(req: WorkerRequest) {
 
     case 'openSnapshot': {
       db?.close()
-      baseTemplate = req.snapshot.meta.template ?? 'starter_keep'
+      const { replayBase, ...opened } = req.snapshot
+      baseTemplate = replayBase ?? (req.actionLog.length ? opened.meta.template : opened)
       redoStack = []
       db = createDbFromSnapshot(SQL, req.snapshot, req.actionLog)
       return {
         ok: true,
-        snapshot: readSnapshot(db),
+        snapshot: currentSnapshot(db),
         actionLog: readActionLog(db),
         canUndo: req.actionLog.length > 0,
         canRedo: false,
@@ -86,7 +95,7 @@ async function handle(req: WorkerRequest) {
       const actionLog = readActionLog(cur)
       return {
         ...res,
-        snapshot: readSnapshot(cur),
+        snapshot: currentSnapshot(cur),
         actionLog,
         canUndo: actionLog.length > 0,
         canRedo: redoStack.length > 0,
@@ -95,24 +104,26 @@ async function handle(req: WorkerRequest) {
 
     case 'runSql': {
       const cur = ensureDb()
-      const run = runStatements(cur, req.sql)
-      const comp = req.companion ? queryOnce(cur, req.companion) : null
+      const guarded = runGuardedStatements(SQL, cur, req.sql, req.unlockedItems)
+      db = guarded.db
+      const run = guarded.run
+      const comp = run.ok && req.companion ? queryOnce(db, req.companion) : null
       const wrote = run.results.some((r) => r.write || (r.changes ?? 0) > 0)
       if (run.ok && wrote && !run.inTransaction && !req.skipLog) {
         appendActionLog(
-          cur,
+          db,
           req.source ?? 'sql',
           req.summary ?? 'SQL Rune Command',
           req.sql.trim(),
         )
         redoStack = []
       }
-      const actionLog = readActionLog(cur)
+      const actionLog = readActionLog(db)
       return {
         ok: run.ok,
         run,
         companion: comp,
-        snapshot: readSnapshot(cur),
+        snapshot: currentSnapshot(db),
         actionLog,
         canUndo: actionLog.length > 0,
         canRedo: redoStack.length > 0,
@@ -130,7 +141,7 @@ async function handle(req: WorkerRequest) {
       if (log.length === 0) {
         return {
           ok: false,
-          snapshot: readSnapshot(cur),
+          snapshot: currentSnapshot(cur),
           actionLog: log,
           canUndo: false,
           canRedo: redoStack.length > 0,
@@ -145,7 +156,7 @@ async function handle(req: WorkerRequest) {
       return {
         ok: true,
         undone: popped.summary,
-        snapshot: readSnapshot(db),
+        snapshot: currentSnapshot(db),
         actionLog: readActionLog(db),
         canUndo: remaining.length > 0,
         canRedo: redoStack.length > 0,
@@ -159,7 +170,7 @@ async function handle(req: WorkerRequest) {
         const log = readActionLog(cur)
         return {
           ok: false,
-          snapshot: readSnapshot(cur),
+          snapshot: currentSnapshot(cur),
           actionLog: log,
           canUndo: log.length > 0,
           canRedo: false,
@@ -173,7 +184,7 @@ async function handle(req: WorkerRequest) {
       return {
         ok: run.ok,
         redone: nextEntry.summary,
-        snapshot: readSnapshot(cur),
+        snapshot: currentSnapshot(cur),
         actionLog,
         canUndo: actionLog.length > 0,
         canRedo: redoStack.length > 0,

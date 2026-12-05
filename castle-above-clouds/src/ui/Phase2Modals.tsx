@@ -1,38 +1,33 @@
-import {
-  Award,
-  Check,
-  Compass,
-  Crown,
-  Eye,
-  EyeOff,
-  Lock,
-  Plus,
-  Shield,
-  Sparkles,
-  Swords,
-  Trophy,
-  X,
-} from 'lucide-react'
+import { Award, Check, Compass, Crown, Eye, EyeOff, Flag, Gem, Hammer, Lock, LogIn, Plus, Shield, Sparkles, Swords } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ECONOMY, STARDUST_SHOP } from '../domain/cosmetics'
 import { SEASON_THEMES, eloToSkyAltitude } from '../domain/elo'
 import { WEATHER_LIST } from '../engine/weather'
+import { challengeTitle, cosmeticDescription, cosmeticName, dateText, weatherName } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { AuthSession, CreateChallengeInput } from '../services/repository'
 import type {
   Challenge,
   ChallengeEntry,
   ChallengeStatus,
+  ContentReport,
+  ContentReportStatus,
   CosmeticItem,
   PublishedWorld,
+  TopUpOrder,
+  TopUpPackage,
+  WalletLedgerEntry,
   WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
 import { validateChallengeEntry } from '../sql/validator'
+import { TopUpTabContent, UtilityPacksTabContent, WalletHistoryTabContent } from './TopUpModal'
+import { ErrorNote, Field, Modal, Rank, Stardust } from './kit'
 
-/* ==================== WEEKLY BUILD-OFF ARENA MODAL ==================== */
+/* ==================== Weekly contest ==================== */
 
 interface ArenaModalProps {
-  open: boolean
   challenges: Challenge[]
   activeChallenge: Challenge | null
   entries: ChallengeEntry[]
@@ -48,7 +43,6 @@ interface ArenaModalProps {
 }
 
 export function ArenaModal({
-  open,
   challenges,
   activeChallenge,
   entries,
@@ -62,106 +56,84 @@ export function ArenaModal({
   onVisitWorld,
   onOpenAuth,
 }: ArenaModalProps) {
+  const { t, lang } = usePrefs()
   const [tab, setTab] = useState<'current' | 'hall'>('current')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (open) setError('')
-  }, [open])
-
-  if (!open) return null
-
   const completed = challenges.filter((c) => c.status === 'completed')
   const budgetReport =
-    activeChallenge && currentSnapshot
-      ? validateChallengeEntry(currentSnapshot, activeChallenge.budget)
-      : null
+    activeChallenge && currentSnapshot ? validateChallengeEntry(currentSnapshot, activeChallenge.budget) : null
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card wide glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">WEEKLY SKY BUILD-OFF ARENA</div>
-            <h2>สนามแข่งขันสร้างปราสาทประจำสัปดาห์</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
+    <Modal title={t('arena.title')} wide onClose={onClose}>
+      <div className="row-between">
+        <div className="seg" role="tablist" aria-label={t('arena.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'current'} className="seg__item" onClick={() => setTab('current')}>
+            {t('arena.tabCurrent')}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'hall'} className="seg__item" onClick={() => setTab('hall')}>
+            {t('arena.tabHall', { n: completed.length })}
           </button>
         </div>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            onClose()
+            onEnterDuel()
+          }}
+        >
+          <Swords size={15} aria-hidden="true" /> {t('arena.judge')} <Stardust amount={`+${ECONOMY.rewardVote}`} size={13} />
+        </button>
+      </div>
 
-        <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-          <div className="btn-row">
-            <button className={`dock-tab ${tab === 'current' ? 'active' : ''}`} onClick={() => setTab('current')}>
-              <Trophy size={13} /> รอบแข่งขันปัจจุบัน
-            </button>
-            <button className={`dock-tab ${tab === 'hall' ? 'active' : ''}`} onClick={() => setTab('hall')}>
-              <Crown size={13} /> หอเกียรติยศ ({completed.length})
-            </button>
-          </div>
-          <button
-            className="pill-btn primary"
-            onClick={() => {
-              onClose()
-              onEnterDuel()
-            }}
-          >
-            <Swords size={14} /> เป็นกรรมการโหวต 1v1 (+{ECONOMY.rewardVote} ✨)
-          </button>
-        </div>
-
-        {tab === 'current' && activeChallenge ? (
+      {tab === 'current' ? (
+        activeChallenge ? (
           <>
-            <div
-              style={{
-                border: '1px solid rgba(242, 194, 123, 0.38)',
-                background: 'linear-gradient(135deg, rgba(242,194,123,0.1), rgba(123,232,255,0.06))',
-                borderRadius: 12,
-                padding: 14,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <strong style={{ fontFamily: 'var(--serif)', fontSize: 22 }}>{activeChallenge.thai_title}</strong>
-                <span className="mode-badge">
-                  {activeChallenge.status.toUpperCase()} · สิ้นสุด{' '}
-                  {new Date(activeChallenge.ends_at).toLocaleDateString('th-TH')}
-                </span>
-              </div>
-              <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-soft)', lineHeight: 1.6 }}>
-                {activeChallenge.theme_prompt}
-              </p>
-
-              {/* Equal Fair Budget Caps */}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontFamily: 'var(--mono)', fontSize: 11 }}>
-                <span className="mini-btn" style={{ cursor: 'default' }}>
-                  งบเท่ากันทุกคน: เกาะ ≤ {activeChallenge.budget.maxIslands}
-                </span>
-                <span className="mini-btn" style={{ cursor: 'default' }}>
-                  อาคาร ≤ {activeChallenge.budget.maxBuildings}
-                </span>
-                <span className="mini-btn" style={{ cursor: 'default' }}>
-                  ของแต่ง ≤ {activeChallenge.budget.maxDecorations}
-                </span>
-                <span className="mini-btn" style={{ cursor: 'default' }}>
-                  ตะเกียง ≤ {activeChallenge.budget.maxLanterns}
-                </span>
-              </div>
-
-              {budgetReport && !budgetReport.ok && (
-                <div style={{ fontSize: 12, color: 'var(--danger)' }}>
-                  เกาะปัจจุบันยังส่งไม่ได้: {budgetReport.errors.join(' · ')}
+            <section className="box stack">
+              <div className="row-between">
+                <h3 className="card__title" style={{ fontSize: 'var(--fs-xl)' }}>
+                  {challengeTitle(activeChallenge, lang)}
+                </h3>
+                <div className="row">
+                  <span className="chip chip--brass">{t(`arena.status.${activeChallenge.status}` as TKey)}</span>
+                  <span className="chip">{t('arena.ends', { date: dateText(activeChallenge.ends_at, lang) })}</span>
                 </div>
-              )}
-              {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
+              </div>
+              <p className="card__text">{activeChallenge.theme_prompt}</p>
+              <div className="stack-sm">
+                <span className="field__label">{t('arena.budget')}</span>
+                <div className="row">
+                  <span className="chip">
+                    {t('dock.quota.islands')} ≤ {activeChallenge.budget.maxIslands}
+                  </span>
+                  <span className="chip">
+                    {t('dock.quota.buildings')} ≤ {activeChallenge.budget.maxBuildings}
+                  </span>
+                  <span className="chip">
+                    {t('dock.quota.decorations')} ≤ {activeChallenge.budget.maxDecorations}
+                  </span>
+                  <span className="chip">
+                    {t('dock.quota.lanterns')} ≤ {activeChallenge.budget.maxLanterns}
+                  </span>
+                </div>
+              </div>
 
-              <div className="btn-row" style={{ marginTop: 4 }}>
+              {activeChallenge.status !== 'active' ? (
+                <div className="notice notice--brass">{t('arena.closedForEntries')}</div>
+              ) : null}
+              {budgetReport && !budgetReport.ok ? (
+                <ErrorNote>{t('arena.cantSubmit', { why: budgetReport.errors.join(' · ') })}</ErrorNote>
+              ) : null}
+              {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+              <div className="row">
                 <button
-                  className="pill-btn primary"
-                  disabled={busy}
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={busy || activeChallenge.status !== 'active'}
+                  aria-busy={busy}
                   onClick={async () => {
                     if (!session) {
                       onClose()
@@ -179,283 +151,242 @@ export function ArenaModal({
                     }
                   }}
                 >
-                  <Sparkles size={14} />{' '}
-                  {publishedWorld
-                    ? `ส่ง "${publishedWorld.title}" เข้าประกวด (+${ECONOMY.rewardSubmitChallenge} ✨)`
-                    : `บันทึกและส่งเกาะปัจจุบันเข้าประกวด (+${ECONOMY.rewardSubmitChallenge} ✨)`}
+                  {session ? <Sparkles size={15} aria-hidden="true" /> : <LogIn size={15} aria-hidden="true" />}
+                  {session ? t('arena.submit') : t('nav.signIn')}
+                  {session ? <span className="num">+{ECONOMY.rewardSubmitChallenge}</span> : null}
                 </button>
                 <button
-                  className="mini-btn"
+                  type="button"
+                  className="btn"
+                  disabled={activeChallenge.status !== 'active'}
                   onClick={() => {
                     onClose()
                     onBuildForChallenge(activeChallenge)
                   }}
                 >
-                  เปิดโหมดสร้างตามงบรอบแข่งนี้ →
+                  <Hammer size={15} aria-hidden="true" /> {t('arena.buildFor')}
                 </button>
               </div>
-            </div>
+              {publishedWorld ? <span className="field__hint">{publishedWorld.title}</span> : null}
+            </section>
 
-            {/* Live Leaderboard */}
-            <div>
-              <div className="field-label" style={{ marginBottom: 8 }}>
-                ตารางอันดับสด ({entries.length} เกาะ · เรียงตาม Elo & ความสูงบน Shared Sky)
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
-                {entries.map((entry) => {
-                  const alt = eloToSkyAltitude(entry.elo_rating)
-                  return (
-                    <div
-                      key={entry.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '9px 12px',
-                        borderRadius: 10,
-                        border: '1px solid var(--line)',
-                        background: (entry.rank ?? 99) <= 3 ? 'rgba(242, 194, 123, 0.08)' : 'rgba(255,255,255,0.025)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                        <span
-                          className={`rank-num ${(entry.rank ?? 99) <= 3 ? `top-${entry.rank}` : ''}`}
-                          style={{ minWidth: 36 }}
-                        >
-                          {(entry.rank ?? 99) <= 3 ? `👑#${entry.rank}` : `#${entry.rank}`}
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500, fontSize: 13.5 }}>{entry.world.title}</div>
-                          <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                            @{entry.world.owner_username} · W{entry.wins}/L{entry.losses} · {alt} m
-                          </div>
+            <section className="stack-sm" aria-labelledby="arena-standings">
+              <h3 id="arena-standings" className="section-label">
+                {t('arena.standings', { n: entries.length })}
+              </h3>
+              {entries.length === 0 ? (
+                <div className="empty-state">{t('arena.noEntries')}</div>
+              ) : (
+                <div className="list scroll-area">
+                  {entries.map((entry) => (
+                    <div key={entry.id} className={`list-row ${(entry.rank ?? 99) <= 3 ? 'is-active' : ''}`}>
+                      <Rank n={entry.rank ?? 0} />
+                      <div className="list-row__main">
+                        <div className="list-row__title">{entry.world.title}</div>
+                        <div className="list-row__meta">
+                          @{entry.world.owner_username} · {t('arena.record', { w: entry.wins, l: entry.losses })} ·{' '}
+                          {t('common.meters', { n: eloToSkyAltitude(entry.elo_rating) })}
                         </div>
                       </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontFamily: 'var(--mono)', fontSize: 12.5, color: 'var(--warm)', fontWeight: 500 }}>
-                          {entry.elo_rating} Elo
-                        </span>
-                        <button
-                          className="mini-btn"
-                          onClick={() => {
-                            onClose()
-                            onVisitWorld(entry.world.slug)
-                          }}
-                        >
-                          <Compass size={12} /> เยี่ยมชม
-                        </button>
-                      </div>
+                      <span className="text-brass">{t('common.elo', { n: entry.elo_rating })}</span>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => {
+                          onClose()
+                          onVisitWorld(entry.world.slug)
+                        }}
+                      >
+                        <Compass size={14} aria-hidden="true" /> {t('common.visit')}
+                      </button>
                     </div>
-                  )
-                })}
-              </div>
-            </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {completed.length === 0 ? (
-              <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)' }}>ยังไม่มีรอบที่ประกาศผล</div>
-            ) : (
-              completed.map((ch) => (
-                <div
-                  key={ch.id}
-                  style={{
-                    border: '1px solid rgba(242, 194, 123, 0.3)',
-                    borderRadius: 11,
-                    padding: 14,
-                    background: 'rgba(255,255,255,0.03)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: 10,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)' }}>
-                      COMPLETED SEASON
-                    </div>
-                    <div style={{ fontFamily: 'var(--serif)', fontSize: 19, fontWeight: 500 }}>{ch.thai_title}</div>
-                    {ch.winner_title && (
-                      <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 4 }}>
-                        👑 แชมป์: <strong>{ch.winner_title}</strong> โดย @{ch.winner_username}
-                      </div>
-                    )}
-                  </div>
-                  <Award size={28} color="#ffd85c" />
+          <div className="empty-state">{t('arena.noActive')}</div>
+        )
+      ) : (
+        <div className="list">
+          {completed.length === 0 ? (
+            <div className="empty-state">{t('arena.hallEmpty')}</div>
+          ) : (
+            completed.map((ch) => (
+              <div key={ch.id} className="list-row">
+                <Award size={26} style={{ color: 'var(--rank-1)' }} aria-hidden="true" />
+                <div className="list-row__main">
+                  <div className="list-row__title">{challengeTitle(ch, lang)}</div>
+                  {ch.winner_title ? (
+                    <div className="list-row__meta">{t('arena.champion', { title: ch.winner_title, user: ch.winner_username ?? '' })}</div>
+                  ) : null}
                 </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </Modal>
   )
 }
 
-/* ==================== STARDUST COSMETICS SHOP MODAL ==================== */
+/* ==================== Stardust shop ==================== */
 
-interface ShopModalProps {
-  open: boolean
-  session: AuthSession | null
-  onClose: () => void
-  onUnlock: (itemKey: string) => Promise<void>
-  onEquipItem: (item: CosmeticItem) => void
-  onEnterDuel: () => void
-  onOpenAuth: () => void
-}
+export type ShopTab = 'cosmetics' | 'topup' | 'packs' | 'history'
 
 export function ShopModal({
-  open,
   session,
+  repoMode = 'local',
+  initialTab = 'cosmetics',
+  topUpPackages,
   onClose,
   onUnlock,
   onEquipItem,
   onEnterDuel,
   onOpenAuth,
-}: ShopModalProps) {
+  onCreateCheckout,
+  onBuyUtilityPack,
+  onLoadWalletHistory,
+  onRedeemPromoCode,
+  onOpenRefundPolicy,
+}: {
+  session: AuthSession | null
+  repoMode?: 'supabase' | 'local'
+  initialTab?: ShopTab
+  topUpPackages?: TopUpPackage[]
+  onClose: () => void
+  onUnlock: (itemKey: string) => Promise<void>
+  onEquipItem: (item: CosmeticItem) => void
+  onEnterDuel: () => void
+  onOpenAuth: () => void
+  onCreateCheckout?: (packageId: string) => Promise<TopUpOrder>
+  onBuyUtilityPack?: (packKey: string) => Promise<void>
+  onLoadWalletHistory?: () => Promise<{ orders: TopUpOrder[]; ledger: WalletLedgerEntry[] }>
+  onRedeemPromoCode?: (code: string) => Promise<{ gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number }>
+  onOpenRefundPolicy?: () => void
+}) {
+  const { t, lang } = usePrefs()
+  const isTh = lang === 'th'
+  const [tab, setTab] = useState<ShopTab>(initialTab)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState('')
 
-  useEffect(() => {
-    if (open) setError('')
-  }, [open])
-
-  if (!open) return null
-
   const balance = session?.profile.stardust ?? 0
+  const gemsBalance = session?.profile.gems ?? 0
   const unlocked = session?.profile.unlocked_items ?? []
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card wide glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">STARDUST TREASURY · RARE & LEGENDARY COSMETICS</div>
-            <h2>ร้านปลดล็อกของแต่งระดับตำนาน</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 10,
-            padding: '10px 14px',
-            borderRadius: 11,
-            border: '1px solid rgba(242, 194, 123, 0.38)',
-            background: 'rgba(242, 194, 123, 0.08)',
-          }}
-        >
-          <div>
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)' }}>YOUR STARDUST BALANCE</div>
-            <div style={{ fontFamily: 'var(--serif)', fontSize: 26, fontWeight: 500, color: 'var(--warm-2)' }}>
-              ✨ {session ? balance : 'ล็อกอินเพื่อรับ 120'} Stardust
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
-              หาเพิ่มได้ฟรีจาก: โหวต 1v1 (+{ECONOMY.rewardVote} ✨) · ส่งแข่งประจำสัปดาห์ (+{ECONOMY.rewardSubmitChallenge}{' '}
-              ✨) · ติด Top 3 (+{ECONOMY.rewardChampionTop1} ✨)
-            </div>
-          </div>
-
-          <div className="btn-row">
-            {!session && (
-              <button
-                className="pill-btn primary"
-                onClick={() => {
-                  onClose()
-                  onOpenAuth()
-                }}
-              >
-                เข้าสู่ระบบรับ 120 ✨
-              </button>
+    <Modal title={t('shop.title')} wide onClose={onClose}>
+      <section className="box notice--brass row-between">
+        <div className="stack-sm">
+          <span className="field__label">{t('shop.balance')}</span>
+          <div className="row" style={{ gap: '1rem', fontSize: 'var(--fs-2xl)' }}>
+            {session ? (
+              <>
+                <Stardust amount={balance} size={22} />
+                <span className="row" style={{ gap: '0.3rem', color: '#7be8ff', fontWeight: 700 }}>
+                  <Gem size={20} aria-hidden="true" /> <span className="num">{gemsBalance}</span>
+                </span>
+              </>
+            ) : (
+              <span className="text-brass">{t('shop.signInBonus', { n: ECONOMY.startingStardust })}</span>
             )}
+          </div>
+          <span className="field__hint">
+            {t('shop.earn', { a: ECONOMY.rewardVote, b: ECONOMY.rewardSubmitChallenge, c: ECONOMY.rewardChampionTop1 })}
+          </span>
+        </div>
+        <div className="row">
+          {!session ? (
             <button
-              className="pill-btn"
+              type="button"
+              className="btn btn--primary"
               onClick={() => {
                 onClose()
-                onEnterDuel()
+                onOpenAuth()
               }}
             >
-              <Swords size={14} /> ไปโหวตหา Stardust
+              <LogIn size={15} aria-hidden="true" /> {t('nav.signIn')}
             </button>
-          </div>
+          ) : null}
+          <button type="button" className="btn btn--primary" onClick={() => setTab('topup')}>
+            <Gem size={15} aria-hidden="true" /> {isTh ? 'เติม Gems' : 'Top Up'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              onClose()
+              onEnterDuel()
+            }}
+          >
+            <Swords size={15} aria-hidden="true" /> {t('shop.goVote')}
+          </button>
         </div>
+      </section>
 
-        {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
+      <div className="seg seg--block" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'cosmetics'} className="seg__item" onClick={() => setTab('cosmetics')}>
+          {isTh ? 'ของตกแต่ง 3D' : '3D Cosmetics'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'topup'} className="seg__item" onClick={() => setTab('topup')}>
+          {isTh ? 'เติม Astral Gems' : 'Top Up Gems'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'packs'} className="seg__item" onClick={() => setTab('packs')}>
+          {isTh ? 'AI & สล็อตเกาะ' : 'AI & Slots'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'history'} className="seg__item" onClick={() => setTab('history')}>
+          {isTh ? 'ประวัติ & โค้ด' : 'History & Code'}
+        </button>
+      </div>
 
-        <div className="gallery-grid">
+      {error ? <ErrorNote>{error}</ErrorNote> : null}
+
+      {tab === 'cosmetics' ? (
+        <div className="gallery">
           {STARDUST_SHOP.map((item) => {
             const owned = unlocked.includes(item.key)
-            const canAfford = balance >= item.cost
+            const isGems = item.currency === 'gems'
+            const canAfford = isGems ? gemsBalance >= item.cost : balance >= item.cost
             return (
-              <article
-                key={item.key}
-                className="world-card"
-                style={{
-                  borderColor: owned
-                    ? 'rgba(141, 230, 190, 0.5)'
-                    : item.rarity === 'legendary'
-                      ? 'rgba(242, 194, 123, 0.35)'
-                      : 'var(--line)',
-                }}
-              >
-                <div
-                  style={{
-                    height: 76,
-                    background: `radial-gradient(circle at 25% 50%, ${item.previewColor}55, rgba(10,14,28,0.96))`,
-                    padding: 12,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <span
-                    className="mode-badge"
-                    style={{
-                      color: item.rarity === 'legendary' ? '#ffd85c' : 'var(--cyan)',
-                      borderColor: item.rarity === 'legendary' ? 'rgba(255,216,92,0.5)' : 'rgba(123,232,255,0.45)',
-                    }}
-                  >
-                    {item.rarity.toUpperCase()} · {item.category.toUpperCase()}
+              <article key={item.key} className={`card ${owned ? 'is-owned' : ''}`}>
+                <div className="card__swatch">
+                  <span className={`chip ${item.rarity === 'mythic' || item.rarity === 'legendary' ? 'chip--brass' : 'chip--sky'}`}>
+                    {item.rarity !== 'rare' ? <Crown size={11} aria-hidden="true" /> : null}
+                    {t(`shop.rarity.${item.rarity}` as TKey)} · {t(`shop.cat.${item.category}` as TKey)}
                   </span>
-                  <i className="sw" style={{ '--c': item.previewColor, width: 16, height: 16 } as React.CSSProperties} />
+                  <span className="card__orb" style={{ '--c': item.previewColor } as React.CSSProperties} aria-hidden="true" />
                 </div>
-
-                <div className="world-card-body" style={{ flex: 1 }}>
-                  <div style={{ fontFamily: 'var(--serif)', fontSize: 18, fontWeight: 500 }}>{item.thaiLabel}</div>
-                  <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>{item.label}</div>
-                  <p style={{ margin: '4px 0 8px', fontSize: 12, color: 'var(--ink-soft)', lineHeight: 1.55, flex: 1 }}>
-                    {item.description}
-                  </p>
-
+                <div className="card__body">
+                  <h3 className="card__title">{cosmeticName(item, lang)}</h3>
+                  <p className="card__text">{cosmeticDescription(item, lang)}</p>
                   {owned ? (
                     <button
-                      className="pill-btn"
-                      style={{ justifyContent: 'center', borderColor: 'rgba(141,230,190,0.55)', color: 'var(--ok)' }}
+                      type="button"
+                      className="btn btn--block"
+                      style={{ color: 'var(--ok)' }}
                       onClick={() => {
                         onClose()
                         onEquipItem(item)
                       }}
                     >
-                      <Check size={14} /> ปลดล็อกแล้ว · ลองใช้งานทันที →
+                      <Check size={15} aria-hidden="true" /> {t('shop.owned')}
                     </button>
                   ) : (
                     <button
-                      className={`pill-btn ${canAfford && session ? 'primary' : ''}`}
+                      type="button"
+                      className={`btn btn--block ${canAfford && session ? 'btn--primary' : ''}`}
                       disabled={busyKey === item.key}
-                      style={{ justifyContent: 'center' }}
+                      aria-busy={busyKey === item.key}
                       onClick={async () => {
                         if (!session) {
                           onClose()
                           onOpenAuth()
+                          return
+                        }
+                        if (!canAfford) {
+                          if (isGems) setTab('topup')
                           return
                         }
                         setBusyKey(item.key)
@@ -469,8 +400,27 @@ export function ShopModal({
                         }
                       }}
                     >
-                      {canAfford && session ? <Sparkles size={14} /> : <Lock size={13} />}
-                      {busyKey === item.key ? 'กำลังปลดล็อก...' : `ปลดล็อก (${item.cost} ✨)`}
+                      {busyKey === item.key ? (
+                        t('shop.unlocking')
+                      ) : (
+                        <>
+                          {isGems ? (
+                            <Gem size={14} aria-hidden="true" />
+                          ) : canAfford || !session ? (
+                            <Sparkles size={15} aria-hidden="true" />
+                          ) : (
+                            <Lock size={14} aria-hidden="true" />
+                          )}
+                          {session && !canAfford
+                            ? isGems
+                              ? isTh
+                                ? 'เติม Gems'
+                                : 'Top Up'
+                              : t('shop.notEnough')
+                            : t('shop.unlock')}
+                          <span className="num">{item.cost}</span>
+                        </>
+                      )}
                     </button>
                   )}
                 </div>
@@ -478,40 +428,75 @@ export function ShopModal({
             )
           })}
         </div>
-      </div>
-    </div>
+      ) : tab === 'topup' && onCreateCheckout ? (
+        <TopUpTabContent
+          session={session}
+          repoMode={repoMode}
+          packages={topUpPackages}
+          onCreateCheckout={onCreateCheckout}
+          onOpenAuth={() => {
+            onClose()
+            onOpenAuth()
+          }}
+          onOpenRefundPolicy={() => {
+            onClose()
+            onOpenRefundPolicy?.()
+          }}
+        />
+      ) : tab === 'packs' && onBuyUtilityPack ? (
+        <UtilityPacksTabContent
+          session={session}
+          onBuyPack={onBuyUtilityPack}
+          onOpenAuth={() => {
+            onClose()
+            onOpenAuth()
+          }}
+        />
+      ) : tab === 'history' && onLoadWalletHistory && onRedeemPromoCode ? (
+        <WalletHistoryTabContent
+          session={session}
+          onLoadHistory={onLoadWalletHistory}
+          onRedeemCode={onRedeemPromoCode}
+        />
+      ) : null}
+    </Modal>
   )
 }
 
-/* ==================== ADMIN CHALLENGE & MODERATION PANEL ==================== */
+/* ==================== Admin: contests & moderation ==================== */
 
 interface AdminPanelModalProps {
-  open: boolean
   repoMode: 'supabase' | 'local'
   session: AuthSession | null
   challenges: Challenge[]
   worlds: PublishedWorld[]
+  reports?: ContentReport[]
   onClose: () => void
   onToggleDevAdmin?: () => Promise<void>
   onCreateChallenge: (input: CreateChallengeInput) => Promise<void>
   onUpdateStatus: (challengeId: string, status: ChallengeStatus) => Promise<void>
   onFinalize: (challengeId: string) => Promise<void>
   onToggleWorldPublic: (worldId: string, isPublic: boolean) => Promise<void>
+  onResolveReport?: (reportId: string, status: Exclude<ContentReportStatus, 'open'>) => Promise<void>
+  onOpenAuth: () => void
 }
 
 export function AdminPanelModal({
-  open,
   repoMode,
   session,
   challenges,
   worlds,
+  reports = [],
   onClose,
   onToggleDevAdmin,
   onCreateChallenge,
   onUpdateStatus,
   onFinalize,
   onToggleWorldPublic,
+  onResolveReport,
+  onOpenAuth,
 }: AdminPanelModalProps) {
+  const { t, lang } = usePrefs()
   const [title, setTitle] = useState(SEASON_THEMES[1].title)
   const [thaiTitle, setThaiTitle] = useState(SEASON_THEMES[1].thai_title)
   const [prompt, setPrompt] = useState(SEASON_THEMES[1].theme_prompt)
@@ -524,238 +509,222 @@ export function AdminPanelModal({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  if (!open) return null
+  useEffect(() => setError(''), [])
 
   const isAdmin = Boolean(session?.profile.is_admin)
 
+  const numberField = (labelKey: TKey, value: number, set: (n: number) => void, min: number, max: number) => (
+    <Field label={t(labelKey)}>
+      {(id) => (
+        <input id={id} className="input num" type="number" min={min} max={max} value={value} onChange={(e) => set(+e.target.value)} />
+      )}
+    </Field>
+  )
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card wide glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div>
-            <div className="inspector-kicker">ADMIN CONTROL PANEL · BUILD-OFF & MODERATION</div>
-            <h2>จัดการโจทย์ประกวดประจำสัปดาห์</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-
-        {!isAdmin ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 12 }}>
-            <div style={{ fontSize: 13.5, color: 'var(--ink-soft)' }}>
-              หน้านี้สงวนไว้สำหรับผู้ดูแลระบบ (`profiles.is_admin = true`)
-            </div>
-            {repoMode === 'local' && session && onToggleDevAdmin && (
-              <button className="pill-btn primary" onClick={onToggleDevAdmin} style={{ alignSelf: 'flex-start' }}>
-                <Shield size={14} /> เปิดสิทธิ์ Dev Admin (Local Mode)
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
-
-            {/* Quick Season Rotation Presets + Create Challenge Form */}
-            <form
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 12,
-                padding: 14,
-                background: 'rgba(255,255,255,0.025)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-              }}
-              onSubmit={async (e) => {
-                e.preventDefault()
-                setBusy(true)
-                setError('')
-                try {
-                  await onCreateChallenge({
-                    slug: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-3)}`,
-                    title,
-                    thai_title: thaiTitle,
-                    theme_prompt: prompt,
-                    recommended_weather: weather,
-                    budget: { maxIslands, maxBuildings, maxDecorations, maxLanterns },
-                    durationDays,
-                  })
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : String(err))
-                } finally {
-                  setBusy(false)
-                }
+    <Modal title={t('admin.title')} eyebrow={t('admin.eyebrow')} wide onClose={onClose}>
+      {!isAdmin ? (
+        <div className="stack">
+          <p className="modal__lead">{t('admin.noAccess')}</p>
+          {!session ? (
+            <button
+              type="button"
+              className="btn btn--primary"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => {
+                onClose()
+                onOpenAuth()
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <strong style={{ fontSize: 14 }}>สร้างโจทย์ Build-Off รอบใหม่</strong>
-                <div className="btn-row">
-                  {SEASON_THEMES.map((preset) => (
-                    <button
-                      type="button"
-                      key={preset.slugPrefix}
-                      className="spell-chip"
-                      onClick={() => {
-                        setTitle(preset.title)
-                        setThaiTitle(preset.thai_title)
-                        setPrompt(preset.theme_prompt)
-                        setWeather(preset.recommended_weather)
-                        setMaxIslands(preset.budget.maxIslands)
-                        setMaxBuildings(preset.budget.maxBuildings)
-                        setMaxDecorations(preset.budget.maxDecorations)
-                        setMaxLanterns(preset.budget.maxLanterns)
-                      }}
-                    >
-                      ใช้ธีม: {preset.thai_title.slice(0, 18)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <LogIn size={15} aria-hidden="true" /> {t('nav.signIn')}
+            </button>
+          ) : null}
+          {repoMode === 'local' && session && onToggleDevAdmin ? (
+            <button type="button" className="btn btn--primary" style={{ alignSelf: 'flex-start' }} onClick={onToggleDevAdmin}>
+              <Shield size={15} aria-hidden="true" /> {t('admin.devToggle')}
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {error ? <ErrorNote>{error}</ErrorNote> : null}
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div>
-                  <label className="field-label">ชื่อโจทย์ (EN)</label>
-                  <input className="text-input" value={title} onChange={(e) => setTitle(e.target.value)} required />
-                </div>
-                <div>
-                  <label className="field-label">ชื่อโจทย์ (TH)</label>
-                  <input className="text-input" value={thaiTitle} onChange={(e) => setThaiTitle(e.target.value)} required />
-                </div>
-              </div>
-
-              <div>
-                <label className="field-label">คำอธิบายกติกา / ธีม</label>
-                <input className="text-input" value={prompt} onChange={(e) => setPrompt(e.target.value)} required />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
-                <div>
-                  <label className="field-label">อากาศแนะนำ</label>
-                  <select
-                    className="text-input"
-                    value={weather}
-                    onChange={(e) => setWeather(e.target.value as WeatherPreset)}
+          <form
+            className="box stack"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              setBusy(true)
+              setError('')
+              try {
+                await onCreateChallenge({
+                  slug: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-3)}`,
+                  title,
+                  thai_title: thaiTitle,
+                  theme_prompt: prompt,
+                  recommended_weather: weather,
+                  budget: { maxIslands, maxBuildings, maxDecorations, maxLanterns },
+                  durationDays,
+                })
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err))
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            <h3 className="section-label" style={{ margin: 0 }}>
+              {t('admin.new')}
+            </h3>
+            <div className="field">
+              <span className="field__label">{t('admin.presets')}</span>
+              <div className="row">
+                {SEASON_THEMES.map((preset) => (
+                  <button
+                    type="button"
+                    key={preset.slugPrefix}
+                    className="btn btn--sm"
+                    onClick={() => {
+                      setTitle(preset.title)
+                      setThaiTitle(preset.thai_title)
+                      setPrompt(preset.theme_prompt)
+                      setWeather(preset.recommended_weather)
+                      setMaxIslands(preset.budget.maxIslands)
+                      setMaxBuildings(preset.budget.maxBuildings)
+                      setMaxDecorations(preset.budget.maxDecorations)
+                      setMaxLanterns(preset.budget.maxLanterns)
+                    }}
                   >
+                    {lang === 'th' ? preset.thai_title : preset.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid-2">
+              <Field label={t('admin.titleEn')}>
+                {(id) => <input id={id} className="input" lang="en" value={title} onChange={(e) => setTitle(e.target.value)} required />}
+              </Field>
+              <Field label={t('admin.titleTh')}>
+                {(id) => <input id={id} className="input" lang="th" value={thaiTitle} onChange={(e) => setThaiTitle(e.target.value)} required />}
+              </Field>
+            </div>
+            <Field label={t('admin.prompt')}>
+              {(id) => <textarea id={id} className="textarea" rows={2} value={prompt} onChange={(e) => setPrompt(e.target.value)} required />}
+            </Field>
+            <div className="grid-auto">
+              <Field label={t('admin.weather')}>
+                {(id) => (
+                  <select id={id} className="select" value={weather} onChange={(e) => setWeather(e.target.value as WeatherPreset)}>
                     {WEATHER_LIST.map((w) => (
                       <option key={w.id} value={w.id}>
-                        {w.thaiLabel}
+                        {weatherName(w, lang)}
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="field-label">งบเกาะ</label>
-                  <input className="text-input" type="number" min={1} max={12} value={maxIslands} onChange={(e) => setMaxIslands(+e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">งบอาคาร</label>
-                  <input className="text-input" type="number" min={3} max={60} value={maxBuildings} onChange={(e) => setMaxBuildings(+e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">งบของแต่ง</label>
-                  <input className="text-input" type="number" min={5} max={120} value={maxDecorations} onChange={(e) => setMaxDecorations(+e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">งบตะเกียง</label>
-                  <input className="text-input" type="number" min={3} max={80} value={maxLanterns} onChange={(e) => setMaxLanterns(+e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">จำนวนวัน</label>
-                  <input className="text-input" type="number" min={1} max={30} value={durationDays} onChange={(e) => setDurationDays(+e.target.value)} />
-                </div>
-              </div>
+                )}
+              </Field>
+              {numberField('admin.maxIslands', maxIslands, setMaxIslands, 1, 12)}
+              {numberField('admin.maxBuildings', maxBuildings, setMaxBuildings, 3, 60)}
+              {numberField('admin.maxDecorations', maxDecorations, setMaxDecorations, 5, 120)}
+              {numberField('admin.maxLanterns', maxLanterns, setMaxLanterns, 3, 80)}
+              {numberField('admin.days', durationDays, setDurationDays, 1, 30)}
+            </div>
+            <button type="submit" className="btn btn--primary" style={{ alignSelf: 'flex-start' }} disabled={busy} aria-busy={busy}>
+              <Plus size={15} aria-hidden="true" /> {t('admin.create')}
+            </button>
+          </form>
 
-              <button className="pill-btn primary" type="submit" disabled={busy} style={{ alignSelf: 'flex-start' }}>
-                <Plus size={14} /> เปิดโจทย์แข่งขันใหม่ทันที
-              </button>
-            </form>
+          <section className="stack-sm">
+            <h3 className="section-label">{t('admin.all', { n: challenges.length })}</h3>
+            <div className="list">
+              {challenges.map((ch) => (
+                <div key={ch.id} className="list-row" style={{ flexWrap: 'wrap' }}>
+                  <div className="list-row__main">
+                    <div className="row">
+                      <span className="list-row__title">{challengeTitle(ch, lang)}</span>
+                      <span className="chip">{t(`arena.status.${ch.status}` as TKey)}</span>
+                    </div>
+                    <div className="list-row__meta mono">
+                      {ch.slug} · {t('admin.budgetLine', { b: ch.budget.maxBuildings, d: ch.budget.maxDecorations })}
+                    </div>
+                  </div>
+                  <div className="row">
+                    {ch.status !== 'active' && ch.status !== 'completed' ? (
+                      <button type="button" className="btn btn--sm" onClick={() => onUpdateStatus(ch.id, 'active')}>
+                        {t('admin.open')}
+                      </button>
+                    ) : null}
+                    {ch.status === 'active' ? (
+                      <button type="button" className="btn btn--sm" onClick={() => onUpdateStatus(ch.id, 'voting')}>
+                        {t('admin.toVoting')}
+                      </button>
+                    ) : null}
+                    {ch.status !== 'completed' ? (
+                      <button type="button" className="btn btn--sm btn--primary" onClick={() => onFinalize(ch.id)}>
+                        <Crown size={14} aria-hidden="true" /> {t('admin.finalize')}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
 
-            {/* Manage Existing Challenges */}
-            <div>
-              <div className="field-label" style={{ marginBottom: 6 }}>
-                รอบแข่งขันทั้งหมด ({challenges.length})
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {challenges.map((ch) => (
-                  <div
-                    key={ch.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: 8,
-                      padding: '9px 12px',
-                      border: '1px solid var(--line)',
-                      borderRadius: 10,
-                    }}
-                  >
-                    <div>
-                      <strong>{ch.thai_title}</strong>{' '}
-                      <span className="mode-badge">{ch.status.toUpperCase()}</span>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                        slug: {ch.slug} · งบตึก ≤ {ch.budget.maxBuildings} · ของแต่ง ≤ {ch.budget.maxDecorations}
+          <section className="stack-sm">
+            <h3 className="section-label">{t('admin.moderation', { n: Math.min(8, worlds.length) })}</h3>
+            <div className="list scroll-area">
+              {worlds.slice(0, 8).map((w) => (
+                <div key={w.id} className="list-row">
+                  <div className="list-row__main">
+                    <div className="list-row__title">{w.title}</div>
+                    <div className="list-row__meta">
+                      @{w.owner_username} · {t('common.elo', { n: w.elo_rating })}
+                    </div>
+                  </div>
+                  <button type="button" className="btn btn--sm" onClick={() => onToggleWorldPublic(w.id, !w.is_public)}>
+                    {w.is_public ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                    {w.is_public ? t('admin.hide') : t('admin.show')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {reports.length > 0 && onResolveReport ? (
+            <section className="stack-sm">
+              <h3 className="section-label row" style={{ gap: '0.35rem' }}>
+                <Flag size={14} aria-hidden="true" />{' '}
+                {lang === 'th' ? `รายการแจ้งรายงานเนื้อหา (${reports.length})` : `Content reports (${reports.length})`}
+              </h3>
+              <div className="list scroll-area" style={{ maxHeight: '12rem' }}>
+                {reports.map((rep) => (
+                  <div key={rep.id} className="list-row">
+                    <div className="list-row__main">
+                      <div className="list-row__title">
+                        [{rep.target_type}] {rep.reason}
+                      </div>
+                      <div className="list-row__meta mono">
+                        {rep.target_id.slice(0, 12)} · {rep.status}
                       </div>
                     </div>
-                    <div className="btn-row">
-                      {ch.status !== 'active' && ch.status !== 'completed' && (
-                        <button className="mini-btn" onClick={() => onUpdateStatus(ch.id, 'active')}>
-                          เปิดรับงาน
+                    {rep.status === 'open' ? (
+                      <div className="row">
+                        <button type="button" className="btn btn--sm btn--primary" onClick={() => onResolveReport(rep.id, 'resolved')}>
+                          {lang === 'th' ? 'จัดการแล้ว' : 'Resolve'}
                         </button>
-                      )}
-                      {ch.status === 'active' && (
-                        <button className="mini-btn" onClick={() => onUpdateStatus(ch.id, 'voting')}>
-                          เข้าช่วงโหวต
+                        <button type="button" className="btn btn--sm btn--ghost" onClick={() => onResolveReport(rep.id, 'dismissed')}>
+                          {lang === 'th' ? 'ยกคำร้อง' : 'Dismiss'}
                         </button>
-                      )}
-                      {ch.status !== 'completed' && (
-                        <button className="pill-btn primary" onClick={() => onFinalize(ch.id)}>
-                          <Crown size={13} /> Finalize & แจกมงกุฎ Top 3
-                        </button>
-                      )}
-                    </div>
+                      </div>
+                    ) : (
+                      <span className="chip">{rep.status}</span>
+                    )}
                   </div>
                 ))}
               </div>
-            </div>
-
-            {/* Public World Moderation */}
-            <div>
-              <div className="field-label" style={{ marginBottom: 6 }}>
-                ดูแลเกาะสาธารณะบนทะเลเมฆ (ล่าสุด {Math.min(8, worlds.length)} เกาะ)
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 180, overflowY: 'auto' }}>
-                {worlds.slice(0, 8).map((w) => (
-                  <div
-                    key={w.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '6px 10px',
-                      border: '1px solid var(--line)',
-                      borderRadius: 8,
-                      fontSize: 12,
-                    }}
-                  >
-                    <span>
-                      <strong>{w.title}</strong> · @{w.owner_username} ({w.elo_rating} Elo)
-                    </span>
-                    <button
-                      className="mini-btn"
-                      onClick={() => onToggleWorldPublic(w.id, !w.is_public)}
-                    >
-                      {w.is_public ? <EyeOff size={12} /> : <Eye size={12} />}{' '}
-                      {w.is_public ? 'ซ่อนจาก Shared Sky' : 'เปิดสาธารณะ'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+            </section>
+          ) : null}
+        </>
+      )}
+    </Modal>
   )
 }

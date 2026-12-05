@@ -533,23 +533,29 @@ export function isGeminiWandConfigured(): boolean {
 
 /**
  * Hybrid 2-Tier Magic Wand:
- * - If Gemini Edge Function proxy is configured, try Tier 2 first (with 6s timeout & strict client SQL safety check).
- * - Otherwise (or on network/edge fallback), run Tier 1 Local Smart Thai/EN Spell Engine immediately.
+ * - If Gemini Edge Function proxy is configured and the player has a valid user
+ *   access token, try Tier 2 first (with 6s timeout & strict client SQL + unlock safety check).
+ * - Otherwise (or on network/edge/quota fallback), run Tier 1 Local Smart Thai/EN Spell Engine immediately.
  */
 export async function castMagicWand(
   prompt: string,
   snapshot: WorldSnapshot,
   unlockedItems: readonly string[] = [],
+  opts?: { accessToken?: string | null },
 ): Promise<MagicSpellResult> {
   const remoteUrl = getRemoteWandUrl()
-  if (remoteUrl && typeof fetch === 'function') {
+  const accessToken = opts?.accessToken?.trim()
+  if (remoteUrl && accessToken && typeof fetch === 'function') {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
     try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      }
       const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
       if (anonKey) {
-        headers.Authorization = `Bearer ${anonKey}`
+        headers.apikey = anonKey
       }
       const res = await fetch(remoteUrl, {
         method: 'POST',
@@ -557,7 +563,6 @@ export async function castMagicWand(
         signal: controller.signal,
         body: JSON.stringify({
           prompt,
-          unlockedItems,
           context: {
             weather: snapshot.meta.weather,
             mainIsland: snapshot.islands[0] ?? null,
@@ -579,7 +584,7 @@ export async function castMagicWand(
           summary?: string
         }
         if (data.ok && data.sql) {
-          const check = validateSafeWorldSql(data.sql)
+          const check = validateSafeWorldSql(data.sql, 25, { unlockedItems })
           if (check.ok) {
             return {
               ok: true,

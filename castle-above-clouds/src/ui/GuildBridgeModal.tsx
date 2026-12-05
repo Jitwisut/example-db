@@ -1,10 +1,12 @@
-import { Check, Compass, Link2, Shield, Trash2, Users, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ArrowLeftRight, Check, Compass, Crown, Link2, LogIn, Shield, Trash2, Users, X } from 'lucide-react'
+import { useState } from 'react'
+import { usePrefs } from '../i18n/prefs'
+import type { TKey } from '../i18n/th'
 import type { AuthSession } from '../services'
 import type { PublishedWorld, SkyBridge, SkyBridgeType, SkyGuild, SkyNode } from '../sql/types'
+import { ConfirmButton, EMBLEM_CHOICES, Emblem, EmblemIcon, ErrorNote, Field, Modal, Swatches } from './kit'
 
 interface GuildBridgeModalProps {
-  open: boolean
   session: AuthSession | null
   skyNodes: SkyNode[]
   myWorlds: PublishedWorld[]
@@ -25,17 +27,10 @@ interface GuildBridgeModalProps {
   onFocusWorldOnSky: (worldId: string) => void
 }
 
-const EMBLEMS = ['✦', '⚔', '👑', '🐉', '🌸', '🌙', '⚡']
 const CREST_COLORS = ['#66f5c2', '#f2c27b', '#7be8ff', '#c08cff', '#ff7fb8', '#ff8c52']
-
-const BRIDGE_LABELS: Record<SkyBridgeType, string> = {
-  sky_ferry: '🛸 Sky Ferry (เรือเหาะรับส่ง)',
-  lantern_chain: '🏮 Lantern Chain (สายโคมลอย + เรือเหาะ)',
-  timber: '🌉 Timber Sky Bridge (สะพานไม้ลอยฟ้า)',
-}
+const BRIDGE_TYPES: SkyBridgeType[] = ['sky_ferry', 'lantern_chain', 'timber']
 
 export function GuildBridgeModal({
-  open,
   session,
   skyNodes,
   myWorlds,
@@ -55,35 +50,25 @@ export function GuildBridgeModal({
   onFilterGuild,
   onFocusWorldOnSky,
 }: GuildBridgeModalProps) {
+  const { t } = usePrefs()
   const [tab, setTab] = useState<'bridges' | 'guilds'>(initialTab)
   const [fromWorldId, setFromWorldId] = useState(myWorlds[0]?.id ?? '')
   const [toWorldId, setToWorldId] = useState(initialTargetWorldId ?? skyNodes[0]?.world.id ?? '')
   const [bridgeType, setBridgeType] = useState<SkyBridgeType>('sky_ferry')
 
   const [guildName, setGuildName] = useState('')
-  const [guildEmblem, setGuildEmblem] = useState('✦')
+  const [guildEmblem, setGuildEmblem] = useState<string>(EMBLEM_CHOICES[0])
   const [guildColor, setGuildColor] = useState('#7be8ff')
   const [guildWorldId, setGuildWorldId] = useState(myWorlds[0]?.id ?? '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!open) return
-    setTab(initialTab)
-    if (initialTargetWorldId) setToWorldId(initialTargetWorldId)
-    setErr(null)
-  }, [open, initialTab, initialTargetWorldId])
-
-  if (!open) return null
-
   const effectiveFromId = fromWorldId || myWorlds[0]?.id || ''
   const effectiveGuildWorldId = guildWorldId || myWorlds[0]?.id || ''
   const effectiveToId =
-    toWorldId && toWorldId !== effectiveFromId
-      ? toWorldId
-      : skyNodes.find((n) => n.world.id !== effectiveFromId)?.world.id ?? ''
-
+    toWorldId && toWorldId !== effectiveFromId ? toWorldId : skyNodes.find((n) => n.world.id !== effectiveFromId)?.world.id ?? ''
   const myWorldIds = new Set(myWorlds.map((w) => w.id))
+  const canAct = Boolean(session) && myWorlds.length > 0
 
   const wrap = async (fn: () => Promise<void>) => {
     setErr(null)
@@ -97,74 +82,68 @@ export function GuildBridgeModal({
     }
   }
 
+  const statusChip = (status: SkyBridge['status']) =>
+    status === 'accepted' ? 'chip--ok' : status === 'pending' ? 'chip--brass' : 'chip--danger'
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-wide glass-strong" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <div className="inspector-kicker">PHASE 3 · SHARED SKY SOCIAL</div>
-            <h2 className="modal-title">Sky Bridges & Sky Guilds</h2>
-          </div>
-          <button className="mini-btn" onClick={onClose}>
-            <X size={15} />
+    <Modal title={t('social.title')} eyebrow={t('social.eyebrow')} wide onClose={onClose}>
+      <div className="row-between">
+        <div className="seg" role="tablist" aria-label={t('social.title')}>
+          <button type="button" role="tab" aria-selected={tab === 'bridges'} className="seg__item" onClick={() => setTab('bridges')}>
+            <Link2 size={15} aria-hidden="true" /> {t('social.tabBridges', { n: bridges.filter((b) => b.status === 'accepted').length })}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'guilds'} className="seg__item" onClick={() => setTab('guilds')}>
+            <Shield size={15} aria-hidden="true" /> {t('social.tabGuilds', { n: guilds.length })}
           </button>
         </div>
+        {activeGuildFilter ? (
+          <button type="button" className="btn btn--ghost" onClick={() => onFilterGuild(null)}>
+            <X size={15} aria-hidden="true" /> {t('social.showAll')}
+          </button>
+        ) : null}
+      </div>
 
-        <div className="btn-row" style={{ marginBottom: 12 }}>
-          <button
-            className={`pill-btn ${tab === 'bridges' ? 'primary' : ''}`}
-            onClick={() => setTab('bridges')}
-          >
-            <Link2 size={14} /> Sky Bridges ({bridges.filter((b) => b.status === 'accepted').length})
+      {err ? <ErrorNote>{err}</ErrorNote> : null}
+
+      {!session ? (
+        <div className="notice notice--brass row-between">
+          <span>{t('social.signIn')}</span>
+          <button type="button" className="btn btn--primary btn--sm" onClick={onOpenAuth}>
+            <LogIn size={15} aria-hidden="true" /> {t('nav.signIn')}
           </button>
-          <button
-            className={`pill-btn ${tab === 'guilds' ? 'primary' : ''}`}
-            onClick={() => setTab('guilds')}
-          >
-            <Shield size={14} /> Sky Guilds ({guilds.length})
-          </button>
-          {activeGuildFilter && (
-            <button className="mini-btn" onClick={() => onFilterGuild(null)}>
-              แสดงเกาะทั้งหมดบน /sky
-            </button>
-          )}
         </div>
+      ) : myWorlds.length === 0 ? (
+        <div className="notice">{t('social.needWorld')}</div>
+      ) : null}
 
-        {err && <div className="social-err">⚠ {err}</div>}
-
-        {!session && (
-          <div className="social-notice">
-            <span>เข้าสู่ระบบและบันทึกเกาะขึ้น Shared Sky เพื่อขอเชื่อมสะพานหรือตั้งกิลด์ของคุณเอง</span>
-            <button className="pill-btn primary" onClick={onOpenAuth}>
-              เข้าสู่ระบบ
-            </button>
-          </div>
-        )}
-
-        {tab === 'bridges' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {session && myWorlds.length > 0 && (
-              <div className="social-form-box">
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-                  ขอเชื่อมสะพานลอยฟ้าไปยังเกาะเพื่อน
-                </div>
-                <div className="social-grid-3">
-                  <div className="field">
-                    <label>เกาะของคุณ</label>
-                    <select
-                      value={effectiveFromId}
-                      onChange={(e) => setFromWorldId(e.target.value)}
-                    >
+      {tab === 'bridges' ? (
+        <div className="stack">
+          {canAct ? (
+            <form
+              className="box stack"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void wrap(() => onRequestBridge(effectiveFromId, effectiveToId, bridgeType))
+              }}
+            >
+              <h3 className="section-label" style={{ margin: 0 }}>
+                {t('bridge.form')}
+              </h3>
+              <div className="grid-3">
+                <Field label={t('bridge.from')}>
+                  {(id) => (
+                    <select id={id} className="select" value={effectiveFromId} onChange={(e) => setFromWorldId(e.target.value)}>
                       {myWorlds.map((w) => (
                         <option key={w.id} value={w.id}>
                           {w.title}
                         </option>
                       ))}
                     </select>
-                  </div>
-                  <div className="field">
-                    <label>เกาะปลายทางบน /sky</label>
-                    <select value={effectiveToId} onChange={(e) => setToWorldId(e.target.value)}>
+                  )}
+                </Field>
+                <Field label={t('bridge.to')}>
+                  {(id) => (
+                    <select id={id} className="select" value={effectiveToId} onChange={(e) => setToWorldId(e.target.value)}>
                       {skyNodes
                         .filter((n) => n.world.id !== effectiveFromId)
                         .map((n) => (
@@ -173,262 +152,241 @@ export function GuildBridgeModal({
                           </option>
                         ))}
                     </select>
-                  </div>
-                  <div className="field">
-                    <label>รูปแบบสะพาน</label>
-                    <select
-                      value={bridgeType}
-                      onChange={(e) => setBridgeType(e.target.value as SkyBridgeType)}
-                    >
-                      {(Object.keys(BRIDGE_LABELS) as SkyBridgeType[]).map((bt) => (
+                  )}
+                </Field>
+                <Field label={t('bridge.type')}>
+                  {(id) => (
+                    <select id={id} className="select" value={bridgeType} onChange={(e) => setBridgeType(e.target.value as SkyBridgeType)}>
+                      {BRIDGE_TYPES.map((bt) => (
                         <option key={bt} value={bt}>
-                          {BRIDGE_LABELS[bt]}
+                          {t(`bridge.type.${bt}` as TKey)}
                         </option>
                       ))}
                     </select>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-                  <button
-                    className="pill-btn primary"
-                    disabled={busy || !effectiveFromId || !effectiveToId}
-                    onClick={() =>
-                      void wrap(() => onRequestBridge(effectiveFromId, effectiveToId, bridgeType))
-                    }
-                  >
-                    <Link2 size={14} /> ส่งคำขอเชื่อมสะพาน
-                  </button>
-                </div>
+                  )}
+                </Field>
               </div>
-            )}
+              <button
+                type="submit"
+                className="btn btn--primary"
+                style={{ alignSelf: 'flex-end' }}
+                disabled={busy || !effectiveFromId || !effectiveToId}
+                aria-busy={busy}
+              >
+                <Link2 size={15} aria-hidden="true" /> {t('bridge.send')}
+              </button>
+            </form>
+          ) : null}
 
-            <div className="social-list">
-              {bridges.length === 0 ? (
-                <div style={{ color: 'var(--muted)', fontSize: 13, padding: 12 }}>
-                  ยังไม่มีสะพานเชื่อมบนท้องฟ้า
-                </div>
-              ) : (
-                bridges.map((b) => (
-                  <div key={b.id} className="social-row">
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 600 }}>
-                        {b.from_title} <span style={{ color: 'var(--warm)' }}>⇄</span> {b.to_title}
-                      </div>
-                      <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--ink-soft)' }}>
-                        {BRIDGE_LABELS[b.bridge_type]} ·{' '}
-                        <span
-                          style={{
-                            color:
-                              b.status === 'accepted'
-                                ? 'var(--ok)'
-                                : b.status === 'pending'
-                                  ? 'var(--warm)'
-                                  : 'var(--err)',
-                          }}
-                        >
-                          {b.status.toUpperCase()}
-                        </span>
-                      </div>
+          <div className="list scroll-area">
+            {bridges.length === 0 ? (
+              <div className="empty-state">{t('bridge.empty')}</div>
+            ) : (
+              bridges.map((b) => (
+                <div key={b.id} className="list-row" style={{ flexWrap: 'wrap' }}>
+                  <div className="list-row__main">
+                    <div className="list-row__title row" style={{ gap: '0.4rem' }}>
+                      {b.from_title}
+                      <ArrowLeftRight size={14} className="text-brass" aria-label="↔" />
+                      {b.to_title}
                     </div>
-                    <div className="btn-row">
-                      <button
-                        className="mini-btn"
-                        onClick={() => {
-                          onFocusWorldOnSky(b.from_world_id)
-                          onClose()
-                        }}
-                      >
-                        <Compass size={12} /> ซูมดู
-                      </button>
-                      {b.status === 'pending' && session && (
-                        <>
-                          <button
-                            className="mini-btn active"
-                            disabled={busy}
-                            onClick={() => void wrap(() => onRespondBridge(b.id, true))}
-                          >
-                            <Check size={12} /> อนุมัติ
-                          </button>
-                          <button
-                            className="mini-btn danger"
-                            disabled={busy}
-                            onClick={() => void wrap(() => onRespondBridge(b.id, false))}
-                          >
-                            ปฏิเสธ
-                          </button>
-                        </>
-                      )}
-                      {session && (b.requester_id === session.userId || myWorldIds.has(b.from_world_id) || myWorldIds.has(b.to_world_id)) && (
-                        <button
-                          className="mini-btn danger"
-                          disabled={busy}
-                          onClick={() => void wrap(() => onRemoveBridge(b.id))}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      )}
+                    <div className="row" style={{ gap: '0.4rem', marginTop: '0.2rem' }}>
+                      <span className="field__hint">{t(`bridge.type.${b.bridge_type}` as TKey)}</span>
+                      <span className={`chip ${statusChip(b.status)}`}>{t(`bridge.status.${b.status}` as TKey)}</span>
                     </div>
                   </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
-
-        {tab === 'guilds' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {session && myWorlds.length > 0 && (
-              <div className="social-form-box">
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-                  ก่อตั้ง Sky Guild ใหม่ (รวมกลุ่ม 3–5 เกาะ)
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost"
+                      onClick={() => {
+                        onFocusWorldOnSky(b.from_world_id)
+                        onClose()
+                      }}
+                    >
+                      <Compass size={14} aria-hidden="true" /> {t('bridge.focus')}
+                    </button>
+                    {b.status === 'pending' && session ? (
+                      <>
+                        <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, true))}>
+                          <Check size={14} aria-hidden="true" /> {t('bridge.accept')}
+                        </button>
+                        <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, false))}>
+                          {t('bridge.decline')}
+                        </button>
+                      </>
+                    ) : null}
+                    {session &&
+                    (b.requester_id === session.userId || myWorldIds.has(b.from_world_id) || myWorldIds.has(b.to_world_id)) ? (
+                      <ConfirmButton
+                        className="icon-btn icon-btn--sm btn--danger"
+                        ariaLabel={t('bridge.remove')}
+                        confirmText=""
+                        disabled={busy}
+                        onConfirm={() => void wrap(() => onRemoveBridge(b.id))}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </ConfirmButton>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="social-grid-3">
-                  <div className="field">
-                    <label>ชื่อกิลด์</label>
+              ))
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="stack">
+          {canAct ? (
+            <form
+              className="box stack"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void wrap(async () => {
+                  await onCreateGuild({ name: guildName, emblem: guildEmblem, crestColor: guildColor, worldId: effectiveGuildWorldId })
+                  setGuildName('')
+                })
+              }}
+            >
+              <h3 className="section-label" style={{ margin: 0 }}>
+                {t('guild.form')}
+              </h3>
+              <div className="grid-2">
+                <Field label={t('guild.name')}>
+                  {(id) => (
                     <input
+                      id={id}
+                      className="input"
                       value={guildName}
                       onChange={(e) => setGuildName(e.target.value)}
-                      placeholder="เช่น Order of Starlight"
+                      placeholder={t('guild.namePh')}
                       maxLength={40}
                     />
-                  </div>
-                  <div className="field">
-                    <label>เกาะประจำกิลด์ของคุณ</label>
-                    <select
-                      value={effectiveGuildWorldId}
-                      onChange={(e) => setGuildWorldId(e.target.value)}
-                    >
+                  )}
+                </Field>
+                <Field label={t('guild.world')}>
+                  {(id) => (
+                    <select id={id} className="select" value={effectiveGuildWorldId} onChange={(e) => setGuildWorldId(e.target.value)}>
                       {myWorlds.map((w) => (
                         <option key={w.id} value={w.id}>
                           {w.title}
                         </option>
                       ))}
                     </select>
-                  </div>
-                  <div className="field">
-                    <label>ตราสัญลักษณ์ & สีวงแหวน</label>
-                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                      {EMBLEMS.map((em) => (
-                        <button
-                          key={em}
-                          type="button"
-                          className={`mini-btn ${guildEmblem === em ? 'active' : ''}`}
-                          onClick={() => setGuildEmblem(em)}
-                        >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 }}>
-                  <div className="swatch-row">
-                    {CREST_COLORS.map((c) => (
+                  )}
+                </Field>
+              </div>
+              <div className="grid-2">
+                <div className="field">
+                  <span className="field__label">{t('guild.emblem')}</span>
+                  <div className="row" role="group" aria-label={t('guild.emblem')} style={{ gap: '0.35rem' }}>
+                    {EMBLEM_CHOICES.map((em) => (
                       <button
-                        key={c}
+                        key={em}
                         type="button"
-                        className={`swatch ${guildColor === c ? 'active' : ''}`}
-                        style={{ background: c }}
-                        onClick={() => setGuildColor(c)}
-                      />
+                        className="icon-btn"
+                        aria-pressed={guildEmblem === em}
+                        aria-label={`${t('guild.emblem')} ${EMBLEM_CHOICES.indexOf(em) + 1}`}
+                        style={{ color: guildColor }}
+                        onClick={() => setGuildEmblem(em)}
+                      >
+                        <EmblemIcon value={em} size={17} />
+                      </button>
                     ))}
                   </div>
-                  <button
-                    className="pill-btn primary"
-                    disabled={busy || guildName.trim().length < 2 || !effectiveGuildWorldId}
-                    onClick={() =>
-                      void wrap(async () => {
-                        await onCreateGuild({
-                          name: guildName,
-                          emblem: guildEmblem,
-                          crestColor: guildColor,
-                          worldId: effectiveGuildWorldId,
-                        })
-                        setGuildName('')
-                      })
-                    }
-                  >
-                    <Shield size={14} /> สร้างกิลด์
-                  </button>
                 </div>
+                <Swatches
+                  label={t('guild.color')}
+                  options={CREST_COLORS.map((c, i) => ({ id: c, hex: c, name: `${t('guild.color')} ${i + 1}` }))}
+                  value={guildColor}
+                  onChange={setGuildColor}
+                />
               </div>
-            )}
+              <div className="row-between">
+                <Emblem value={guildEmblem} color={guildColor} size={18} />
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  disabled={busy || guildName.trim().length < 2 || !effectiveGuildWorldId}
+                  aria-busy={busy}
+                >
+                  <Shield size={15} aria-hidden="true" /> {t('guild.create')}
+                </button>
+              </div>
+            </form>
+          ) : null}
 
-            <div className="social-list">
-              {guilds.map((g) => {
+          <div className="list scroll-area">
+            {guilds.length === 0 ? (
+              <div className="empty-state">{t('guild.empty')}</div>
+            ) : (
+              guilds.map((g) => {
                 const myMember = g.members.find((m) => myWorldIds.has(m.world_id))
                 const isFiltered = activeGuildFilter === g.id
                 return (
-                  <div key={g.id} className="guild-card" style={{ borderColor: `${g.crest_color}66` }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                        <span
-                          className="guild-crest"
-                          style={{ background: `${g.crest_color}22`, borderColor: g.crest_color, color: g.crest_color }}
-                        >
-                          {g.emblem}
-                        </span>
+                  <div key={g.id} className="box stack-sm" style={{ borderColor: `${g.crest_color}66` }}>
+                    <div className="row-between">
+                      <div className="row" style={{ gap: 'var(--sp-3)' }}>
+                        <Emblem value={g.emblem} color={g.crest_color} />
                         <div>
-                          <div style={{ fontSize: 14, fontWeight: 600 }}>{g.name}</div>
-                          <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                            <Users size={11} style={{ verticalAlign: -1 }} /> {g.members.length}/5 เกาะ
+                          <div style={{ fontWeight: 600 }}>{g.name}</div>
+                          <div className="field__hint row" style={{ gap: '0.3rem' }}>
+                            <Users size={13} aria-hidden="true" /> {t('guild.members', { n: g.members.length })}
                           </div>
                         </div>
                       </div>
-                      <div className="btn-row">
+                      <div className="row">
                         <button
-                          className={`mini-btn ${isFiltered ? 'active' : ''}`}
+                          type="button"
+                          className="btn btn--sm"
+                          aria-pressed={isFiltered}
                           onClick={() => {
                             onFilterGuild(isFiltered ? null : g.id)
                             if (g.members[0]) onFocusWorldOnSky(g.members[0].world_id)
                             onClose()
                           }}
                         >
-                          {isFiltered ? 'ยกเลิกไฮไลต์' : 'โฟกัสกิลด์บน /sky'}
+                          {isFiltered ? t('guild.unfocus') : t('guild.focus')}
                         </button>
-                        {session && myWorlds.length > 0 && !myMember && g.members.length < 5 && (
+                        {canAct && !myMember && g.members.length < 5 ? (
                           <button
-                            className="pill-btn primary"
+                            type="button"
+                            className="btn btn--sm btn--primary"
                             disabled={busy}
                             onClick={() => void wrap(() => onJoinGuild(g.id, effectiveGuildWorldId))}
                           >
-                            เข้าร่วมกิลด์
+                            {t('guild.join')}
                           </button>
-                        )}
-                        {myMember && (
-                          <button
-                            className="mini-btn danger"
-                            disabled={busy}
-                            onClick={() => void wrap(() => onLeaveGuild(g.id, myMember.world_id))}
-                          >
-                            ออกจากกิลด์
-                          </button>
-                        )}
+                        ) : null}
+                        {myMember ? (
+                          <ConfirmButton className="btn btn--sm btn--danger" disabled={busy} onConfirm={() => void wrap(() => onLeaveGuild(g.id, myMember.world_id))}>
+                            {t('guild.leave')}
+                          </ConfirmButton>
+                        ) : null}
                       </div>
                     </div>
-
-                    <div className="guild-members">
+                    <div className="row" style={{ gap: '0.35rem' }}>
                       {g.members.map((m) => (
                         <button
                           key={m.world_id}
-                          className="mini-btn"
+                          type="button"
+                          className="btn btn--sm btn--ghost"
                           onClick={() => {
                             onFocusWorldOnSky(m.world_id)
                             onClose()
                           }}
                         >
-                          {m.role === 'leader' ? '👑 ' : ''}
-                          {m.world_title} (@{m.owner_username})
+                          {m.role === 'leader' ? <Crown size={13} className="text-brass" aria-label={t('guild.leader')} /> : null}
+                          {m.world_title} <span className="muted">@{m.owner_username}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 )
-              })}
-            </div>
+              })
+            )}
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </Modal>
   )
 }

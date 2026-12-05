@@ -1,22 +1,28 @@
 import {
   Bot,
+  Castle,
+  Check,
   Copy,
   Crown,
   FastForward,
+  Flame,
+  LogIn,
   Play,
   RotateCcw,
   Save,
   Sparkles,
   Star,
   Timer,
-  Users,
-  Wand2,
+  User,
   X,
-  Zap,
+  type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { blitzThemePrompt, blitzThemeTitle } from '../i18n/content'
+import { usePrefs } from '../i18n/prefs'
 import { BLITZ_THEMES, sanitizeRoomCode } from '../services/realtimeBlitz'
 import type { BlitzPlayer, BlitzRoomState, BlitzTheme } from '../sql/types'
+import { Field, IconButton, Modal, Rank, Switch, useBottomInset } from './kit'
 
 interface BlitzOverlayProps {
   state: BlitzRoomState
@@ -29,10 +35,23 @@ interface BlitzOverlayProps {
   onAdvanceTour: () => void
   onCastVote: (targetId: string, stars: number) => void
   onSendEmote: (icon: string) => void
-  onOpenMagicWand: () => void
   onSaveCastle: () => Promise<void>
   onPlayAgain: () => void
   onLeaveBlitz: () => void
+}
+
+/** Emote values travel over the network unchanged; they are drawn as icons. */
+const EMOTES: { value: string; icon: LucideIcon }[] = [
+  { value: '✨', icon: Sparkles },
+  { value: '🔥', icon: Flame },
+  { value: '🏰', icon: Castle },
+]
+
+function EmoteIcon({ value }: { value: string }) {
+  const found = EMOTES.find((e) => e.value === value)
+  if (!found) return null
+  const Icon = found.icon
+  return <Icon size={14} className="text-brass" aria-hidden="true" />
 }
 
 function formatClock(sec: number): string {
@@ -40,6 +59,13 @@ function formatClock(sec: number): string {
   const m = Math.floor(s / 60)
   const r = s % 60
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+}
+
+/** Bot names carry a "(Bot)" suffix in the data; the UI marks bots with an icon and label instead. */
+const displayName = (p: BlitzPlayer) => p.name.replace(/\s*\(Bot\)\s*$/i, '')
+
+function PlayerIcon({ bot }: { bot: boolean }) {
+  return bot ? <Bot size={15} aria-hidden="true" /> : <User size={15} aria-hidden="true" />
 }
 
 export function BlitzOverlay({
@@ -53,15 +79,17 @@ export function BlitzOverlay({
   onAdvanceTour,
   onCastVote,
   onSendEmote,
-  onOpenMagicWand,
   onSaveCastle,
   onPlayAgain,
   onLeaveBlitz,
 }: BlitzOverlayProps) {
+  const { t, lang } = usePrefs()
   const [joinInput, setJoinInput] = useState('')
   const [copied, setCopied] = useState(false)
   const [savingCastle, setSavingCastle] = useState(false)
   const [savedDone, setSavedDone] = useState(false)
+  const tourRef = useRef<HTMLDivElement | null>(null)
+  useBottomInset(tourRef, state.phase === 'touring')
 
   const copyInvite = async () => {
     const url = `${window.location.origin}/blitz/${state.roomCode}`
@@ -74,316 +102,300 @@ export function BlitzOverlay({
     }
   }
 
-  // ==================== 1. LOBBY PHASE ====================
+  /* ---------------- Lobby ---------------- */
   if (state.phase === 'lobby') {
     return (
-      <div className="blitz-lobby-wrap">
-        <div className="modal-card modal-wide glass-strong">
-          <div className="modal-head">
-            <div>
-              <div className="inspector-kicker">
-                <Zap size={12} style={{ verticalAlign: -2 }} /> REAL-TIME MULTIPLAYER ARENA ·{' '}
-                {state.transportMode === 'supabase' ? 'SUPABASE REALTIME' : 'LOCAL CROSS-TAB + BOTS'}
-              </div>
-              <h2 className="modal-title">10-Minute Sky Blitz</h2>
-            </div>
-            <button className="mini-btn" onClick={onLeaveBlitz}>
-              <X size={15} /> ออกจากโหมด
+      <Modal
+        title={t('blitz.title')}
+        eyebrow={state.transportMode === 'supabase' ? t('blitz.online') : t('blitz.local')}
+        wide
+        clear
+        onClose={onLeaveBlitz}
+        closeLabel={t('blitz.leave')}
+      >
+        <section className="box row-between">
+          <div>
+            <div className="field__label">{t('blitz.roomCode')}</div>
+            <div className="room-code">{state.roomCode}</div>
+            <div className="field__hint">{t('blitz.roomHint')}</div>
+          </div>
+          <div className="stack-sm">
+            <button type="button" className="btn" onClick={() => void copyInvite()}>
+              {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+              {copied ? t('common.copied') : t('blitz.copyInvite')}
             </button>
-          </div>
-
-          <div className="blitz-room-banner">
-            <div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                ROOM CODE (เปิดแท็บใหม่หรือส่งให้เพื่อนเข้าห้องเดียวกันได้ทันที)
-              </div>
-              <div className="blitz-code">{state.roomCode}</div>
-            </div>
-            <div className="btn-row">
-              <button className="mini-btn" onClick={() => void copyInvite()}>
-                <Copy size={13} /> {copied ? 'คัดลอกลิงก์แล้ว!' : 'คัดลอกลิงก์เชิญ'}
+            <form
+              className="field__row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const c = sanitizeRoomCode(joinInput)
+                if (c.length >= 3) {
+                  onJoinRoomCode(c)
+                  setJoinInput('')
+                }
+              }}
+            >
+              <input
+                className="input input--code"
+                value={joinInput}
+                onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
+                placeholder={t('blitz.joinPh')}
+                aria-label={t('blitz.joinPh')}
+                maxLength={8}
+                style={{ width: '9rem' }}
+              />
+              <button type="submit" className="btn" disabled={sanitizeRoomCode(joinInput).length < 3}>
+                <LogIn size={15} aria-hidden="true" /> {t('blitz.join')}
               </button>
-              <form
-                style={{ display: 'flex', gap: 6 }}
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const c = sanitizeRoomCode(joinInput)
-                  if (c.length >= 3) {
-                    onJoinRoomCode(c)
-                    setJoinInput('')
-                  }
-                }}
-              >
-                <input
-                  value={joinInput}
-                  onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
-                  placeholder="ใส่รหัสห้องอื่น..."
-                  style={{ width: 132 }}
-                  maxLength={8}
-                />
-                <button className="mini-btn active" type="submit">
-                  เข้าร่วม
-                </button>
-              </form>
-            </div>
+            </form>
           </div>
+        </section>
 
-          <div className="social-grid-3" style={{ marginTop: 12 }}>
-            <div className="field">
-              <label>โจทย์ประจำรอบ (Theme)</label>
+        <div className="grid-2">
+          <Field label={t('blitz.theme')} hint={blitzThemePrompt(state.theme, lang)}>
+            {(id) => (
               <select
+                id={id}
+                className="select"
                 value={state.theme.id}
                 onChange={(e) => {
-                  const found = BLITZ_THEMES.find((t) => t.id === e.target.value)
+                  const found = BLITZ_THEMES.find((th) => th.id === e.target.value)
                   if (found) onUpdateConfig({ theme: found })
                 }}
               >
-                {BLITZ_THEMES.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.thaiTitle} ({t.title})
+                {BLITZ_THEMES.map((th) => (
+                  <option key={th.id} value={th.id}>
+                    {blitzThemeTitle(th, lang)}
                   </option>
                 ))}
               </select>
-            </div>
-
+            )}
+          </Field>
+          <div className="stack">
             <div className="field">
-              <label>ระยะเวลาแข่งขัน</label>
-              <div className="btn-row">
+              <span className="field__label">{t('blitz.duration')}</span>
+              <div className="seg seg--block" role="group" aria-label={t('blitz.duration')}>
                 <button
                   type="button"
-                  className={`mini-btn ${state.durationSec === 180 ? 'active' : ''}`}
+                  className="seg__item"
+                  aria-pressed={state.durationSec === 180}
                   onClick={() => onUpdateConfig({ durationSec: 180 })}
                 >
-                  ⚡ 3 นาที (Quick)
+                  <Timer size={15} aria-hidden="true" /> {t('blitz.quick')}
                 </button>
                 <button
                   type="button"
-                  className={`mini-btn ${state.durationSec === 600 ? 'active' : ''}`}
+                  className="seg__item"
+                  aria-pressed={state.durationSec === 600}
                   onClick={() => onUpdateConfig({ durationSec: 600 })}
                 >
-                  🏰 10 นาที (Standard)
+                  <Timer size={15} aria-hidden="true" /> {t('blitz.standard')}
                 </button>
               </div>
             </div>
-
-            <div className="field">
-              <label>คู่แข่ง AI Bots (เติมห้องเป็น 4 คน)</label>
-              <button
-                type="button"
-                className={`mini-btn ${state.botsEnabled ? 'active' : ''}`}
-                onClick={() => onUpdateConfig({ botsEnabled: !state.botsEnabled })}
-              >
-                <Bot size={13} /> {state.botsEnabled ? 'เปิด AI Bots (สร้างสดรอบเกาะ)' : 'ปิด AI Bots (เฉพาะผู้เล่นจริง)'}
-              </button>
-            </div>
-          </div>
-
-          <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', marginTop: 8 }}>
-            🎯 โจทย์: <strong style={{ color: 'var(--warm)' }}>{state.theme.prompt}</strong>
-          </div>
-
-          <div className="blitz-roster">
-            <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)', marginBottom: 6 }}>
-              <Users size={12} style={{ verticalAlign: -2 }} /> ผู้เข้าแข่งขันในห้อง ({state.players.length}/8)
-            </div>
-            <div className="btn-row">
-              {state.players.map((p) => (
-                <span key={p.id} className="mode-badge" style={{ color: p.id === selfId ? 'var(--warm)' : 'var(--ink)' }}>
-                  {p.isBot ? '🤖 ' : '🏰 '}
-                  {p.name}
-                  {p.id === selfId ? ' (คุณ)' : ''}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 14 }}>
-            <button className="pill-btn primary" onClick={onStartMatch}>
-              <Play size={14} /> เริ่มแข่ง Sky Blitz ทันที!
-            </button>
+            <Switch
+              checked={state.botsEnabled}
+              onChange={(on) => onUpdateConfig({ botsEnabled: on })}
+              label={t('blitz.bots')}
+              hint={t('blitz.botsHint')}
+            />
           </div>
         </div>
-      </div>
+
+        <section className="stack-sm">
+          <h3 className="section-label">{t('blitz.players', { n: state.players.length })}</h3>
+          <div className="row">
+            {state.players.map((p) => (
+              <span key={p.id} className={`chip ${p.id === selfId ? 'chip--brass' : ''}`}>
+                <PlayerIcon bot={p.isBot} />
+                {displayName(p)}
+                {p.isBot ? ` · ${t('common.bot')}` : ''}
+                {p.id === selfId ? ` · ${t('common.you')}` : ''}
+              </span>
+            ))}
+          </div>
+        </section>
+
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn--ghost" onClick={onLeaveBlitz}>
+            {t('blitz.leave')}
+          </button>
+          <button type="button" className="btn btn--primary btn--lg" onClick={onStartMatch} data-autofocus>
+            <Play size={17} aria-hidden="true" /> {t('blitz.start')}
+          </button>
+        </div>
+      </Modal>
     )
   }
 
-  // ==================== 2. BUILDING PHASE HUD ====================
+  /* ---------------- Building ---------------- */
   if (state.phase === 'building') {
     const urgent = state.remainingSec <= 10
     return (
       <>
-        <div className={`blitz-timer-hud glass-strong ${urgent ? 'urgent' : ''}`}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Timer size={16} color={urgent ? '#ff7b6b' : '#f2c27b'} />
-            <span className="blitz-clock">{formatClock(state.remainingSec)}</span>
-            <div style={{ textAlign: 'left' }}>
-              <div style={{ fontSize: 12, fontWeight: 600 }}>{state.theme.thaiTitle}</div>
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--muted)' }}>
-                ROOM {state.roomCode} · {state.players.length} PLAYERS
-              </div>
+        <div className={`hud-top panel ${urgent ? 'is-urgent' : ''}`} role="region" aria-label={t('blitz.title')}>
+          <div className="row" style={{ gap: 'var(--sp-4)' }}>
+            <div className="timer" role="timer" aria-label={`${t('blitz.timeLeft')} ${formatClock(state.remainingSec)}`}>
+              <Timer size={20} aria-hidden="true" />
+              {formatClock(state.remainingSec)}
+            </div>
+            <div>
+              <div className="hud-title">{blitzThemeTitle(state.theme, lang)}</div>
+              <div className="hud-meta">{t('blitz.roomLine', { code: state.roomCode, n: state.players.length })}</div>
             </div>
           </div>
-
-          <div className="btn-row">
-            <button className="mini-btn" onClick={onOpenMagicWand} title="ใช้ Magic Wand เสกไว">
-              <Wand2 size={13} color="#c08cff" /> Wand
+          <div className="row">
+            <div className="row" role="group" aria-label={t('blitz.emote')} style={{ gap: '0.25rem' }}>
+              {EMOTES.map((em) => (
+                <IconButton key={em.value} label={t('blitz.emote')} icon={em.icon} ghost size="sm" onClick={() => onSendEmote(em.value)} tipSide="bottom" />
+              ))}
+            </div>
+            <button type="button" className="btn btn--sm" onClick={onFinishBuildingNow}>
+              <FastForward size={15} aria-hidden="true" /> {t('blitz.finishNow')}
             </button>
-            {['✨', '🔥', '🏰'].map((em) => (
-              <button key={em} className="mini-btn" onClick={() => onSendEmote(em)} title="ส่ง Emote ให้ห้อง">
-                {em}
-              </button>
-            ))}
-            <button className="mini-btn active" onClick={onFinishBuildingNow} title="จบเวลาและเริ่มช่วงทัวร์โหวตทันที">
-              <FastForward size={13} /> จบและเริ่มโหวต
-            </button>
-            <button className="mini-btn danger" onClick={onLeaveBlitz}>
-              ออก
-            </button>
+            <IconButton label={t('blitz.leave')} icon={X} ghost size="sm" onClick={onLeaveBlitz} tipSide="bottom" />
           </div>
         </div>
 
-        {/* Rival Live Progress Feed (Top Left below TopBar) */}
-        <aside className="blitz-rivals-feed glass">
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--cyan)', marginBottom: 4 }}>
-            LIVE RIVALS AROUND YOU
+        <aside className="side-list side-list--compact panel" aria-labelledby="blitz-rivals">
+          <div className="side-list__head">
+            <h2 id="blitz-rivals" className="section-label" style={{ margin: 0 }}>
+              {t('blitz.rivals')}
+            </h2>
           </div>
-          {state.players.map((p) => (
-            <div key={p.id} className="blitz-rival-line">
-              <span style={{ color: p.id === selfId ? 'var(--warm)' : 'var(--ink)' }}>
-                {p.isBot ? '🤖' : '🏰'} {p.name}
-                {p.lastEmote && Date.now() - p.lastEmote.ts < 4500 ? ` ${p.lastEmote.icon}` : ''}
-              </span>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                {p.buildingCount}B · {p.decorationCount}D
-              </span>
-            </div>
-          ))}
+          <div className="side-list__body">
+            {state.players.map((p) => (
+              <div key={p.id} className={`list-row ${p.id === selfId ? 'is-active' : ''}`} style={{ minHeight: '2.75rem' }}>
+                <PlayerIcon bot={p.isBot} />
+                <div className="list-row__main">
+                  <div className="list-row__title" style={{ fontSize: 'var(--fs-sm)' }}>
+                    {displayName(p)}
+                  </div>
+                  <div className="list-row__meta">{t('blitz.rivalStats', { b: p.buildingCount, d: p.decorationCount })}</div>
+                </div>
+                {p.lastEmote && Date.now() - p.lastEmote.ts < 4500 ? <EmoteIcon value={p.lastEmote.icon} /> : null}
+              </div>
+            ))}
+          </div>
         </aside>
       </>
     )
   }
 
-  // ==================== 3. CINEMATIC TOURING & VOTING PHASE ====================
+  /* ---------------- Island tour & voting ---------------- */
   if (state.phase === 'touring') {
     const current = state.players[state.tourIndex] ?? state.players[0]
     const isSelf = current?.id === selfId
     const myStars = current ? state.myVotes[current.id] ?? 0 : 0
 
     return (
-      <div className="blitz-tour-bar glass-strong">
-        <div>
-          <div style={{ fontFamily: 'var(--mono)', fontSize: 10, color: 'var(--warm)', letterSpacing: '0.16em' }}>
-            CINEMATIC ISLAND TOUR · {state.tourIndex + 1}/{state.players.length} · {state.tourRemainingSec}s
+      <div ref={tourRef} className="hud-bottom hud-bottom--wide panel" role="region" aria-label={t('blitz.rate')}>
+        <div className="hud-bottom__info">
+          <div className="eyebrow">{t('blitz.tour', { i: state.tourIndex + 1, n: state.players.length, s: state.tourRemainingSec })}</div>
+          <div className="hud-title row" style={{ gap: '0.4rem' }}>
+            {current ? <PlayerIcon bot={current.isBot} /> : null}
+            {current ? displayName(current) : null}
+            {isSelf ? <span className="chip chip--brass">{t('blitz.yourIsland')}</span> : null}
           </div>
-          <div style={{ fontSize: 15, fontWeight: 600 }}>
-            {current?.isBot ? '🤖 ' : '🏰 '}
-            {current?.name} {isSelf ? '(เกาะของคุณ)' : ''}
-          </div>
-          <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
-            อาคาร {current?.buildingCount ?? 0} หลัง · ของตกแต่ง {current?.decorationCount ?? 0} ชิ้น
-          </div>
+          <div className="hud-meta">{t('blitz.rivalStats', { b: current?.buildingCount ?? 0, d: current?.decorationCount ?? 0 })}</div>
         </div>
 
         {!isSelf && current ? (
-          <div className="btn-row">
-            <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>ให้คะแนน:</span>
+          <div className="row" role="group" aria-label={t('blitz.rate')}>
             {[1, 2, 3].map((stars) => (
               <button
                 key={stars}
-                className={`pill-btn ${myStars === stars ? 'primary' : ''}`}
+                type="button"
+                className="btn"
+                aria-pressed={myStars === stars}
+                aria-label={t('blitz.stars', { n: stars })}
                 onClick={() => onCastVote(current.id, stars)}
               >
-                <Star size={13} fill={myStars >= stars ? 'currentColor' : 'none'} /> {stars} ดาว
+                <span className="stars" aria-hidden="true">
+                  {Array.from({ length: stars }, (_, i) => (
+                    <Star key={i} size={15} fill="currentColor" />
+                  ))}
+                </span>
               </button>
             ))}
           </div>
         ) : (
-          <span className="mode-badge" style={{ color: 'var(--cyan)' }}>
-            เพื่อนกำลังชมเกาะของคุณ ✨
-          </span>
+          <span className="chip chip--sky">{t('blitz.beingViewed')}</span>
         )}
 
-        <button className="mini-btn" onClick={onAdvanceTour}>
-          <FastForward size={13} /> เกาะถัดไป
+        <button type="button" className="btn btn--ghost" onClick={onAdvanceTour}>
+          <FastForward size={15} aria-hidden="true" /> {t('blitz.nextIsland')}
         </button>
       </div>
     )
   }
 
-  // ==================== 4. RESULTS PODIUM PHASE ====================
+  /* ---------------- Results ---------------- */
   const winner = rankedPlayers[0]
   return (
-    <div className="blitz-lobby-wrap">
-      <div className="modal-card modal-wide glass-strong">
-        <div className="modal-head">
-          <div>
-            <div className="inspector-kicker">SKY BLITZ COMPLETE · ROOM {state.roomCode}</div>
-            <h2 className="modal-title">
-              <Crown size={20} color="#ffd85c" style={{ verticalAlign: -3, marginRight: 6 }} />
-              แชมป์รอบนี้: {winner?.name ?? '—'}
-            </h2>
-          </div>
-          <button className="mini-btn" onClick={onLeaveBlitz}>
-            <X size={15} />
-          </button>
+    <Modal
+      title={
+        <span className="row" style={{ gap: '0.5rem' }}>
+          <Crown size={22} style={{ color: 'var(--rank-1)' }} aria-hidden="true" />
+          {t('blitz.champion', { name: winner ? displayName(winner) : '—' })}
+        </span>
+      }
+      eyebrow={t('blitz.results', { code: state.roomCode })}
+      wide
+      clear
+      onClose={onLeaveBlitz}
+    >
+      {state.stardustAwarded ? (
+        <div className="notice notice--brass" role="status">
+          <Sparkles size={16} className="text-brass" aria-hidden="true" />
+          <span>{t('blitz.reward', { n: state.stardustAwarded })}</span>
         </div>
+      ) : null}
 
-        {state.stardustAwarded ? (
-          <div className="social-notice" style={{ borderColor: 'rgba(242, 194, 123, 0.45)' }}>
-            <span>
-              <Sparkles size={14} color="#ffd85c" style={{ verticalAlign: -2 }} /> คุณได้รับรางวัล{' '}
-              <strong style={{ color: 'var(--warm)' }}>+{state.stardustAwarded} ✨ Stardust</strong> จากการแข่งขันรอบนี้!
+      <div className="list">
+        {rankedPlayers.map((p, idx) => (
+          <div key={p.id} className={`list-row ${p.id === selfId ? 'is-active' : ''}`}>
+            <Rank n={idx + 1} />
+            <div className="list-row__main">
+              <div className="list-row__title">
+                {displayName(p)}
+                {p.id === selfId ? ` · ${t('common.you')}` : ''}
+              </div>
+              <div className="list-row__meta">{t('blitz.rivalStats', { b: p.buildingCount, d: p.decorationCount })}</div>
+            </div>
+            <span className="row text-brass" style={{ gap: '0.3rem' }}>
+              <Star size={14} fill="currentColor" aria-hidden="true" /> {t('blitz.points', { n: p.votes })}
             </span>
           </div>
-        ) : null}
-
-        <div className="social-list" style={{ marginTop: 10 }}>
-          {rankedPlayers.map((p, idx) => (
-            <div key={p.id} className="social-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className={`rank-num ${idx < 3 ? `top-${idx + 1}` : ''}`}>
-                  {idx === 0 ? '👑 #1' : `#${idx + 1}`}
-                </span>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                    {p.name} {p.id === selfId ? '(คุณ)' : ''}
-                  </div>
-                  <div style={{ fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--muted)' }}>
-                    {p.buildingCount} อาคาร · {p.decorationCount} ของตกแต่ง
-                  </div>
-                </div>
-              </div>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 13, color: 'var(--warm)', fontWeight: 600 }}>
-                ⭐ {p.votes} คะแนน
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-          <button
-            className="pill-btn"
-            disabled={savingCastle || savedDone}
-            onClick={async () => {
-              setSavingCastle(true)
-              try {
-                await onSaveCastle()
-                setSavedDone(true)
-              } finally {
-                setSavingCastle(false)
-              }
-            }}
-          >
-            <Save size={14} /> {savedDone ? 'บันทึกปราสาทลงคลังแล้ว ✓' : savingCastle ? 'กำลังบันทึก...' : 'เก็บปราสาทนี้ไว้แก้ไขต่อ'}
-          </button>
-          <button className="pill-btn primary" onClick={onPlayAgain}>
-            <RotateCcw size={14} /> แข่งรอบใหม่
-          </button>
-          <button className="mini-btn" onClick={onLeaveBlitz}>
-            กลับโหมดสร้างปกติ
-          </button>
-        </div>
+        ))}
       </div>
-    </div>
+
+      <div className="row" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="btn btn--ghost" onClick={onLeaveBlitz}>
+          {t('blitz.backBuild')}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={savingCastle || savedDone}
+          aria-busy={savingCastle}
+          onClick={async () => {
+            setSavingCastle(true)
+            try {
+              await onSaveCastle()
+              setSavedDone(true)
+            } finally {
+              setSavingCastle(false)
+            }
+          }}
+        >
+          {savedDone ? <Check size={15} aria-hidden="true" /> : <Save size={15} aria-hidden="true" />}
+          {savedDone ? t('blitz.kept') : savingCastle ? t('common.saving') : t('blitz.keep')}
+        </button>
+        <button type="button" className="btn btn--primary" onClick={onPlayAgain} data-autofocus>
+          <RotateCcw size={15} aria-hidden="true" /> {t('blitz.again')}
+        </button>
+      </div>
+    </Modal>
   )
 }
