@@ -34,6 +34,11 @@ export type DecorationKind =
   | 'sky_beacon'
   | 'rune_ring'
   | 'floating_obelisk'
+  | 'sky_phoenix'
+  | 'astral_whale'
+  | 'star_orrery'
+
+export type IslandBiome = 'meadow' | 'crystal' | 'sakura' | 'obsidian' | 'glacier'
 
 export type TemplateId = 'starter_keep' | 'classic_clouds' | 'blank_isle'
 
@@ -126,14 +131,25 @@ export interface WorldTriggerRow {
   cooldown_sec: number
 }
 
+export interface WorldPinRow {
+  id: number
+  building_id: number
+  label: string
+  url: string
+  icon: string
+}
+
 export interface WorldMeta {
   title: string
   weather: WeatherPreset
   template: TemplateId
   description: string
+  biome?: IslandBiome
+  attribution?: string
 }
 
 export interface WorldSnapshot {
+  replayBase?: Omit<WorldSnapshot, 'replayBase'>
   meta: WorldMeta
   islands: IslandRow[]
   buildings: BuildingRow[]
@@ -142,6 +158,7 @@ export interface WorldSnapshot {
   lanterns: LanternRow[]
   routes: RouteRow[]
   triggers?: WorldTriggerRow[]
+  pins?: WorldPinRow[]
 }
 
 export interface WorldStats {
@@ -155,6 +172,8 @@ export interface WorldStats {
   maxAltitude: number
 }
 
+export type GuestLanternTier = 'standard' | 'golden' | 'fireworks' | 'dragon'
+
 export interface GuestLantern {
   id: string
   world_id: string
@@ -162,6 +181,9 @@ export interface GuestLantern {
   author_user_id?: string | null
   message: string
   color: string
+  tier?: GuestLanternTier
+  gems_spent?: number
+  creator_reward_stardust?: number
   orbit_angle: number
   orbit_height: number
   created_at: string
@@ -173,10 +195,30 @@ export interface Profile {
   display_name: string
   avatar_url?: string | null
   stardust: number
+  gems?: number
+  ai_credits?: number
+  max_world_slots?: number
+  first_topup_claimed?: boolean
+  creator_credits?: number
   unlocked_items: string[]
   badges: string[]
   is_admin: boolean
   created_at: string
+}
+
+export interface GiftIslandMeta {
+  recipientName: string
+  occasion: 'birthday' | 'anniversary' | 'celebration' | 'thankyou' | 'custom'
+  note?: string
+}
+
+export interface WorldTrophy {
+  id: string
+  world_id: string
+  challenge_id?: string | null
+  rank: number
+  title: string
+  awarded_at: string
 }
 
 export interface PublishedWorld {
@@ -190,8 +232,12 @@ export interface PublishedWorld {
   snapshot: WorldSnapshot
   action_log: ActionLogRow[]
   stats: WorldStats
+  thumbnail_url?: string | null
   thumbnail_data_url?: string | null
   is_public: boolean
+  is_featured_event?: boolean
+  gift_meta?: GiftIslandMeta | null
+  trophies?: WorldTrophy[]
   visit_count: number
   elo_rating: number
   crown_rank?: number | null
@@ -265,13 +311,14 @@ export interface DuelVoteResult {
 }
 
 export interface CosmeticItem {
-  key: string // e.g. 'decor:sky_dragon', 'weather:eclipse', 'roof:crystal'
-  category: 'decoration' | 'weather' | 'roof'
+  key: string // e.g. 'decor:sky_dragon', 'weather:eclipse', 'roof:crystal', 'biome:crystal'
+  category: 'decoration' | 'weather' | 'roof' | 'biome'
   kind: string
   label: string
   thaiLabel: string
   cost: number
-  rarity: 'rare' | 'legendary'
+  currency?: 'stardust' | 'gems'
+  rarity: 'rare' | 'legendary' | 'mythic'
   description: string
   previewColor: string
 }
@@ -436,4 +483,128 @@ export interface PlacementSpec {
   edgeSnap?: boolean
   airborne?: boolean
   lockedKey?: string
+}
+
+/* ==================== PHASE 4: PRODUCTION, WALLET, VALUE & MARKETPLACE ==================== */
+
+export type ContentReportTarget = 'world' | 'lantern' | 'guild' | 'blueprint'
+export type ContentReportStatus = 'open' | 'resolved' | 'dismissed'
+
+export interface ContentReport {
+  id: string
+  reporter_id: string
+  target_type: ContentReportTarget
+  target_id: string
+  reason: string
+  status: ContentReportStatus
+  resolution_note?: string | null
+  created_at: string
+  resolved_at?: string | null
+}
+
+export interface TopUpPackage {
+  id: string
+  label: string
+  thaiLabel: string
+  priceThb: number
+  priceThbSatang: number
+  gemsAmount: number
+  bonusGems: number
+  firstTopUpBonusGems: number
+  badge?: string
+}
+
+export interface TopUpOrder {
+  id: string
+  user_id: string
+  package_id: string
+  provider: 'stripe' | 'local_sim'
+  amount_thb_satang: number
+  gems_expected: number
+  gems_credited: number
+  status: 'pending' | 'paid' | 'failed' | 'expired' | 'refunded'
+  checkout_url?: string | null
+  created_at: string
+  paid_at?: string | null
+}
+
+export type WalletCurrency = 'stardust' | 'gems' | 'ai_credits'
+
+export interface WalletLedgerEntry {
+  id: string | number
+  currency: WalletCurrency
+  delta: number
+  balance_after: number
+  reason: string
+  ref_id?: string | null
+  created_at: string
+}
+
+export interface UtilityPack {
+  key: string
+  label: string
+  thaiLabel: string
+  description: string
+  costGems: number
+  grantsAiCredits?: number
+  grantsWorldSlots?: number
+}
+
+export interface SeasonRewardTier {
+  level: number
+  xpRequired: number
+  freeRewardLabel: string
+  freeRewardStardust?: number
+  premiumRewardLabel: string
+  premiumRewardItemKey?: string
+  premiumRewardStardust?: number
+  premiumRewardAiCredits?: number
+}
+
+export interface SeasonInfo {
+  id: string
+  slug: string
+  title: string
+  thai_title: string
+  pass_cost_gems: number
+  starts_at: string
+  ends_at: string
+  is_active: boolean
+  tiers: SeasonRewardTier[]
+}
+
+export interface SeasonProgress {
+  season_id: string
+  xp: number
+  has_premium: boolean
+  claimed_free_levels: number[]
+  claimed_premium_levels: number[]
+}
+
+export interface BlueprintItem {
+  id: string
+  creator_id: string
+  creator_username: string
+  source_world_id?: string | null
+  title: string
+  description: string
+  kind: 'island' | 'triggers'
+  snapshot: WorldSnapshot | null
+  building_count?: number
+  decoration_count?: number
+  price_gems: number
+  sales_count: number
+  is_published: boolean
+  owned?: boolean
+  created_at: string
+}
+
+export interface ServerBlitzMatch {
+  id: string
+  room_code: string
+  host_id: string
+  theme_id: string
+  phase: BlitzPhase
+  duration_sec: number
+  created_at: string
 }

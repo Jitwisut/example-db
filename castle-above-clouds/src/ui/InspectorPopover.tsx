@@ -1,4 +1,4 @@
-import { Flame, Lightbulb, LightbulbOff, Move, RotateCw, Trash2, UserPlus } from 'lucide-react'
+import { ExternalLink, Flame, Lightbulb, LightbulbOff, Link2, Move, RotateCw, Trash2, UserPlus } from 'lucide-react'
 import { useState } from 'react'
 import { isItemUnlocked } from '../domain/cosmetics'
 import { findCatalogItem } from '../engine/catalog'
@@ -31,6 +31,8 @@ interface InspectorPopoverProps {
   onUpdateIsland: (id: number, patch: { name?: string; altitude?: number; radius?: number }) => void
   onDeleteEntity: (sel: EntitySelection) => void
   onDeleteGuestLantern: (lanternId: string) => void
+  onAddBuildingPin?: (buildingId: number, label: string, url: string) => void
+  onDeleteBuildingPin?: (pinId: number) => void
 }
 
 export function InspectorPopover(props: InspectorPopoverProps) {
@@ -38,6 +40,9 @@ export function InspectorPopover(props: InspectorPopoverProps) {
   const { t, lang } = usePrefs()
   const [resName, setResName] = useState('')
   const [resJob, setResJob] = useState('')
+  const [pinLabel, setPinLabel] = useState('')
+  const [pinUrl, setPinUrl] = useState('')
+  const [pinErr, setPinErr] = useState('')
 
   const lightOptions = COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))
 
@@ -72,6 +77,7 @@ export function InspectorPopover(props: InspectorPopoverProps) {
     if (!b) return null
     const residents = snapshot.residents.filter((r) => r.building_id === b.id)
     const lanterns = snapshot.lanterns.filter((l) => l.building_id === b.id)
+    const pins = (snapshot.pins ?? []).filter((p) => p.building_id === b.id)
     const cat = findCatalogItem('building', b.type)
     const roofOptions = ROOF_PALETTE.map((c) => ({
       id: c.id,
@@ -191,10 +197,95 @@ export function InspectorPopover(props: InspectorPopoverProps) {
             </div>
 
             <hr className="divider" />
+
+            {props.onAddBuildingPin ? (
+              <div className="stack-sm">
+                <span className="field__label">
+                  <Link2 size={13} aria-hidden="true" style={{ verticalAlign: '-0.12rem' }} />{' '}
+                  {lang === 'th' ? `3D Link-in-Bio (${pins.length})` : `3D Link-in-Bio (${pins.length})`}
+                </span>
+                {pins.length > 0 ? (
+                  <div className="stack-sm">
+                    {pins.map((p) => (
+                      <div key={p.id} className="row-between" style={{ fontSize: 'var(--fs-sm)' }}>
+                        <a href={p.url} target="_blank" rel="noopener noreferrer" className="row" style={{ gap: '0.3rem', color: 'var(--sky)' }}>
+                          <ExternalLink size={12} aria-hidden="true" /> {p.label}
+                        </a>
+                        {props.onDeleteBuildingPin ? (
+                          <button type="button" className="btn btn--sm btn--ghost" onClick={() => props.onDeleteBuildingPin?.(p.id)}>
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                <form
+                  className="stack-sm"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const cleanLabel = pinLabel.trim()
+                    const cleanUrl = pinUrl.trim()
+                    if (!cleanLabel || !cleanUrl) return
+                    if (!/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+                      setPinErr(lang === 'th' ? 'กรุณาใช้ลิงก์ที่ขึ้นต้นด้วย https://' : 'Links must start with https://')
+                      return
+                    }
+                    setPinErr('')
+                    props.onAddBuildingPin?.(b.id, cleanLabel, cleanUrl)
+                    setPinLabel('')
+                    setPinUrl('')
+                  }}
+                >
+                  <input
+                    className="input"
+                    placeholder={lang === 'th' ? 'ชื่อลิงก์ (เช่น Portfolio, GitHub)' : 'Link label (e.g. Portfolio, GitHub)'}
+                    value={pinLabel}
+                    maxLength={40}
+                    onChange={(e) => setPinLabel(e.target.value)}
+                  />
+                  <div className="field__row">
+                    <input
+                      className="input input--code"
+                      placeholder="https://..."
+                      value={pinUrl}
+                      maxLength={240}
+                      onChange={(e) => setPinUrl(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn--sm" disabled={!pinLabel.trim() || !pinUrl.trim()}>
+                      <Link2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                  {pinErr ? <span className="field__hint" style={{ color: 'var(--danger)' }}>{pinErr}</span> : null}
+                </form>
+              </div>
+            ) : null}
+
+            <hr className="divider" />
             <ConfirmButton className="btn btn--danger btn--block" onConfirm={() => props.onDeleteEntity(selection)}>
               <Trash2 size={15} aria-hidden="true" /> {t('insp.demolish')}
             </ConfirmButton>
           </>
+        ) : pins.length > 0 ? (
+          <div className="stack-sm">
+            <span className="field__label">
+              <Link2 size={13} aria-hidden="true" style={{ verticalAlign: '-0.12rem' }} />{' '}
+              {lang === 'th' ? 'ลิงก์ที่ปักไว้บนอาคารนี้' : 'Pinned links on this building'}
+            </span>
+            {pins.map((p) => (
+              <a
+                key={p.id}
+                href={p.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn--block"
+                style={{ justifyContent: 'space-between' }}
+              >
+                <span>{p.label}</span>
+                <ExternalLink size={14} aria-hidden="true" />
+              </a>
+            ))}
+          </div>
         ) : null}
       </aside>
     )

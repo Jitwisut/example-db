@@ -59,9 +59,16 @@ export const TOUR_SECONDS_PER_PLAYER = 12
 
 export function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  const len = 6
+  const bytes = new Uint8Array(len)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
   let out = 'SKY'
-  for (let i = 0; i < 3; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)]
+  for (let i = 0; i < len; i++) {
+    out += chars[bytes[i] % chars.length]
   }
   return out
 }
@@ -70,7 +77,7 @@ export function sanitizeRoomCode(raw: string): string {
   return raw
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 8)
+    .slice(0, 12)
 }
 
 export function createBlitzStarterSnapshot(title: string, weather: BlitzTheme['recommendedWeather']): WorldSnapshot {
@@ -371,9 +378,11 @@ export class SkyBlitzController {
     if (!pkt || typeof pkt !== 'object') return
     switch (pkt.type) {
       case 'hello': {
-        if (pkt.player.id === this.selfId) return
+        if (!pkt.player || typeof pkt.player.id !== 'string' || pkt.player.id === this.selfId) return
         const exists = this.state.players.some((p) => p.id === pkt.player.id)
         if (!exists && this.state.players.length < 8) {
+          // Peers are untrusted: keep names short enough for the HUD and labels
+          pkt.player.name = String(pkt.player.name ?? '').slice(0, 24) || 'Sky Architect'
           // Drop a bot if room grows beyond 4 with real players
           if (this.state.players.length >= 4) {
             const botIdx = this.state.players.findIndex((p) => p.isBot)
@@ -418,6 +427,9 @@ export class SkyBlitzController {
       }
       case 'vote': {
         if (pkt.voterId === pkt.targetId) return
+        // Only players who joined the room may vote, and only for players in it
+        const known = (id: string) => this.state.players.some((p) => p.id === id)
+        if (!known(pkt.voterId) || !known(pkt.targetId)) return
         const clamped = Math.max(1, Math.min(3, Math.round(pkt.stars)))
         const map = this.voteLedger.get(pkt.voterId) ?? new Map<string, number>()
         map.set(pkt.targetId, clamped)
@@ -429,7 +441,7 @@ export class SkyBlitzController {
       case 'emote': {
         const target = this.state.players.find((p) => p.id === pkt.playerId)
         if (target) {
-          target.lastEmote = { icon: pkt.icon, ts: pkt.ts }
+          target.lastEmote = { icon: String(pkt.icon ?? '').slice(0, 8), ts: pkt.ts }
           this.emit()
         }
         break

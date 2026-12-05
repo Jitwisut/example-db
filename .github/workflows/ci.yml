@@ -1,0 +1,56 @@
+name: Castle Above Clouds CI
+
+on:
+  push:
+    branches: [main, 'castle-*']
+  pull_request:
+
+jobs:
+  frontend:
+    name: Typecheck, Unit Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: castle-above-clouds
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: castle-above-clouds/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Verify CAC-023 offline build guard rejects missing Supabase env
+        run: |
+          if npm run build; then
+            echo "Expected build to fail without Supabase env or VITE_ALLOW_OFFLINE_BUILD=true"
+            exit 1
+          fi
+      - name: Verify explicit offline demo build
+        run: npm run build:offline
+
+  database-security:
+    name: Postgres 16 Security & Rollback Suite
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Run full migration & security regression tests
+        env:
+          PGURL: postgres://postgres@127.0.0.1:5432
+        run: bash castle-above-clouds/supabase/tests/run.sh

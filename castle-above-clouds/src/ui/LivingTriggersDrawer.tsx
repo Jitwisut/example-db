@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { TRIGGER_EVENTS, VISUAL_ACTION_PRESETS, type VisualActionId, compileVisualTrigger } from '../domain/triggers'
 import { COLOR_PALETTE } from '../engine/colors'
 import { WEATHER_LIST } from '../engine/weather'
+import { friendlyError } from '../i18n/errors'
 import { triggerEventName, visualActionName, weatherName } from '../i18n/content'
 import { usePrefs } from '../i18n/prefs'
 import type { TKey } from '../i18n/th'
@@ -13,6 +14,7 @@ import { ConfirmButton, ErrorNote, Field, IconButton, PanelHead, Swatches } from
 interface LivingTriggersDrawerProps {
   open: boolean
   triggers: WorldTriggerRow[]
+  unlockedItems?: readonly string[]
   onClose: () => void
   onCreateTrigger: (input: {
     name: string
@@ -29,6 +31,7 @@ interface LivingTriggersDrawerProps {
 export function LivingTriggersDrawer({
   open,
   triggers,
+  unlockedItems = [],
   onClose,
   onCreateTrigger,
   onToggleTrigger,
@@ -68,7 +71,7 @@ export function LivingTriggersDrawer({
   )
 
   const activeSql = mode === 'visual' ? compiledVisual.sql_action : customSql
-  const sqlCheck = useMemo(() => validateSafeWorldSql(activeSql, 6), [activeSql])
+  const sqlCheck = useMemo(() => validateSafeWorldSql(activeSql, 6, { unlockedItems }), [activeSql, unlockedItems])
 
   if (!open) return null
 
@@ -77,7 +80,7 @@ export function LivingTriggersDrawer({
   const handleAdd = async () => {
     setErr(null)
     if (!sqlCheck.ok) {
-      setErr(sqlCheck.error ?? t('rules.unsafe'))
+      setErr(sqlCheck.error ? friendlyError(sqlCheck.error, t) : t('rules.unsafe'))
       return
     }
     setSaving(true)
@@ -242,7 +245,7 @@ export function LivingTriggersDrawer({
               hint={
                 <span className={`row ${sqlCheck.ok ? 'text-ok' : 'text-danger'}`} style={{ gap: '0.35rem' }}>
                   {sqlCheck.ok ? <CircleCheck size={13} aria-hidden="true" /> : <CircleAlert size={13} aria-hidden="true" />}
-                  {sqlCheck.ok ? t('rules.safe') : sqlCheck.error ?? t('rules.unsafe')}
+                  {sqlCheck.ok ? t('rules.safe') : sqlCheck.error ? friendlyError(sqlCheck.error, t) : t('rules.unsafe')}
                 </span>
               }
             >

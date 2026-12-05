@@ -7,8 +7,9 @@
 For active development with hot reload, run:
     cd castle-above-clouds && npm run dev
 
-To build the production bundle served by this script:
-    cd castle-above-clouds && npm run build
+A fresh checkout without a build serves the Classic presentation demo.
+To build the offline editor bundle served by this script:
+    cd castle-above-clouds && npm ci && npm run build:offline
 """
 import http.server
 import pathlib
@@ -17,6 +18,20 @@ import webbrowser
 
 APP_DIR = pathlib.Path(__file__).resolve().parent / "castle-above-clouds"
 DIST_DIR = APP_DIR / "dist"
+
+
+class ClassicHandler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=str(APP_DIR / "public"), **kwargs)
+
+    def do_GET(self):
+        path, separator, query = self.path.partition("?")
+        if path == "/":
+            self.send_response(302)
+            self.send_header("Location", "/legacy/classic.html" + separator + query)
+            self.end_headers()
+            return
+        super().do_GET()
 
 
 class SpaHandler(http.server.SimpleHTTPRequestHandler):
@@ -43,20 +58,16 @@ class SpaHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
-    if not (DIST_DIR / "index.html").exists():
-        print("Build output not found at castle-above-clouds/dist/.", flush=True)
-        print("Run these commands first:", flush=True)
-        print("  cd castle-above-clouds && npm install && npm run build", flush=True)
-        print("Or for live development:", flush=True)
-        print("  cd castle-above-clouds && npm run dev", flush=True)
-        sys.exit(1)
+    handler = SpaHandler if (DIST_DIR / "index.html").is_file() else ClassicHandler
+    if handler is ClassicHandler:
+        print("Serving the Classic demo. Build the editor with npm ci && npm run build:offline in castle-above-clouds/.", flush=True)
 
     args = [a for a in sys.argv[1:] if a != "--no-browser"]
     open_browser = "--no-browser" not in sys.argv[1:]
     start = int(args[0]) if args else 5180
     for port in range(start, start + 20):
         try:
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", port), SpaHandler)
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
             break
         except OSError:
             continue

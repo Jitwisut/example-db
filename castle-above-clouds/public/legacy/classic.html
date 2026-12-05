@@ -292,6 +292,7 @@ body.lab-mode #guide,body.lab-mode #labels{display:none!important}
     <textarea id="sqlInput" spellcheck="false" autocomplete="off" aria-label="SQL query"></textarea>
     <div class="row">
       <button class="btn run" id="runBtn">RUN</button>
+      <button class="btn" id="exportDbBtn">SAVE .DB</button>
       <button class="btn" id="resetBtn">RESET</button>
       <button class="btn" id="explainBtn" aria-expanded="false">EXPLAIN</button>
     </div>
@@ -1473,16 +1474,32 @@ addEventListener('resize', () => {
    lab.loginVulnerable / lab.loginProtected   the injection lab */
 let SNAP = null, sqlReady = false
 
-/* ---------- castle.db — the database file on disk ----------
-   Boot reads castle.db (served next to this page) into SQLite; every change is written back with
-   PUT /castle.db, which dev.py saves to disk. No file yet → build it from the seed and save it.
-   ?selftest never reads or writes the file, so its checks always start from the seed. */
+// Store each committed SQLite file in this browser's IndexedDB.
 const DB_FILE = 'castle.db'
 let dbSource = 'seed', autosave = !SELFTEST, saveChain = Promise.resolve()
+let storeReady
+function openStore() {
+  if (!storeReady) {
+    storeReady = new Promise((resolve, reject) => {
+      const request = indexedDB.open('castle-classic', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('files')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  }
+  return storeReady
+}
 async function readDbFile() {
   if (SELFTEST) return null
-  try { const r = await fetch(DB_FILE, { cache: 'no-store' }); if (!r.ok) return null; const b = await r.arrayBuffer(); return b.byteLength ? b : null }
-  catch { return null }
+  const store = await openStore()
+  const bytes = await new Promise((resolve, reject) => {
+    const request = store.transaction('files').objectStore('files').get(DB_FILE)
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+  if (bytes) return bytes
+  const response = await fetch(DB_FILE, { cache: 'no-store' }).catch(() => null)
+  return response?.ok && !response.headers.get('content-type')?.includes('text/html') ? response.arrayBuffer() : null
 }
 function noteSave(html, err = false) {
   const s = $('status'); if (!s.innerHTML) return
@@ -1492,11 +1509,15 @@ function saveDb({ quiet = false } = {}) {
   if (!autosave) return saveChain
   saveChain = saveChain.then(async () => {
     const bytes = await castleDb.exportFile()
-    const r = await fetch(DB_FILE, { method: 'PUT', body: bytes, headers: { 'Content-Type': 'application/vnd.sqlite3' } })
-    if (r.status === 409) throw new Error('castle.db is busy in another program — in DB Browser press Write Changes or Revert Changes, then run again')
-    if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    if (!quiet) noteSave(`saved to ${DB_FILE}`)
-  }).catch(e => noteSave(`not saved to ${DB_FILE} (${esc(e.message)}) — run <code>python3 dev.py</code>`, true))
+    const store = await openStore()
+    await new Promise((resolve, reject) => {
+      const tx = store.transaction('files', 'readwrite')
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+      tx.objectStore('files').put(bytes, DB_FILE)
+    })
+    if (!quiet) noteSave('saved in this browser')
+  }).catch(e => noteSave('could not save in this browser (' + esc(e.message) + ')', true))
   return saveChain
 }
 // open castle.db (or the seed when there is no file); a file SQLite cannot read is never overwritten
@@ -2410,6 +2431,19 @@ function showChangedRows(ch) {
 }
 $('runBtn').onclick = () => runSQL($('sqlInput').value)
 $('sqlInput').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); runSQL($('sqlInput').value) } })
+$('exportDbBtn').onclick = async () => {
+  try {
+    const bytes = await castleDb.exportFile()
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.sqlite3' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = DB_FILE
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (error) {
+    setStatus(esc(error.message), true)
+  }
+}
 $('resetBtn').onclick = async () => {
   if (!sqlReady) return
   clearViz(); hideInspector()

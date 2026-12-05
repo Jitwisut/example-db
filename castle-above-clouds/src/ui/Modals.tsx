@@ -1,5 +1,6 @@
-import { Camera, Check, Compass, Copy, Download, Flame, Globe, Lock, LogIn, LogOut, Sparkles, TriangleAlert, Video } from 'lucide-react'
+import { Camera, Check, Code, Compass, Copy, Download, Flame, Gem, Gift, Globe, Lock, LogIn, LogOut, Sparkles, TriangleAlert, Video } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { PAID_LANTERN_TIERS } from '../domain/wallet'
 import { COLOR_PALETTE } from '../engine/colors'
 import { WEATHER_PRESETS } from '../engine/weather'
 import { templateDescription, templateName, weatherName } from '../i18n/content'
@@ -7,7 +8,8 @@ import { usePrefs } from '../i18n/prefs'
 import type { TKey } from '../i18n/th'
 import { type AuthSession, sanitizeSlug } from '../services/repository'
 import { TEMPLATES } from '../sql/templates'
-import type { PublishedWorld, TemplateId } from '../sql/types'
+import type { GiftIslandMeta, GuestLanternTier, PublishedWorld, TemplateId } from '../sql/types'
+import { DeleteAccountSection } from './LegalModals'
 import { ConfirmButton, ErrorNote, Field, Modal, Swatches } from './kit'
 
 /* ==================== Sign in · Save & share ==================== */
@@ -24,13 +26,16 @@ interface AuthShareModalProps {
   onEmailLogin: (email: string, password: string) => Promise<void>
   onEmailSignUp: (email: string, password: string, username: string, displayName: string) => Promise<void>
   onSignOut: () => Promise<void>
-  onPublish: (opts: { title: string; slug: string; isPublic: boolean }) => Promise<PublishedWorld>
+  onPublish: (opts: { title: string; slug: string; isPublic: boolean; giftMeta?: GiftIslandMeta | null }) => Promise<PublishedWorld>
   onOpenVisit: (slug: string) => void
+  onDeleteAccountData?: () => Promise<void>
+  onOpenLegal?: () => void
 }
 
 export function AuthShareModal(props: AuthShareModalProps) {
   const { session, currentTitle, currentWorld, repoMode } = props
-  const { t } = usePrefs()
+  const { t, lang } = usePrefs()
+  const isTh = lang === 'th'
   const [authTab, setAuthTab] = useState<'signin' | 'signup'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -40,12 +45,25 @@ export function AuthShareModal(props: AuthShareModalProps) {
   const [title, setTitle] = useState(currentTitle)
   const [slug, setSlug] = useState(currentWorld?.slug || sanitizeSlug(currentTitle) || 'my-sky-castle')
   const [isPublic, setIsPublic] = useState(currentWorld?.is_public ?? true)
+  const [isGiftMode, setIsGiftMode] = useState(Boolean(currentWorld?.gift_meta?.recipientName))
+  const [giftRecipient, setGiftRecipient] = useState(currentWorld?.gift_meta?.recipientName ?? '')
+  const [giftOccasion, setGiftOccasion] = useState<GiftIslandMeta['occasion']>(currentWorld?.gift_meta?.occasion ?? 'birthday')
+  const [giftNote, setGiftNote] = useState(currentWorld?.gift_meta?.note ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [published, setPublished] = useState<PublishedWorld | null>(currentWorld)
   const [copied, setCopied] = useState(false)
+  const [embedCopied, setEmbedCopied] = useState(false)
 
-  const shareUrl = published ? `${window.location.origin}/visit/${published.slug}` : ''
+  const shareUrl = published ? new URL(
+    repoMode === 'supabase' && import.meta.env.PROD
+      ? '/api/share?slug=' + encodeURIComponent(published.slug)
+      : '/visit/' + encodeURIComponent(published.slug),
+    window.location.origin,
+  ).href : ''
+  const embedSnippet = published
+    ? `<iframe src="${window.location.origin}/embed/${published.slug}" width="640" height="420" style="border:0;border-radius:14px" loading="lazy"></iframe>`
+    : ''
   const profileUrl = session ? `${window.location.origin}/@${session.profile.username}` : ''
 
   const run = async (fn: () => Promise<void>) => {
@@ -226,6 +244,62 @@ export function AuthShareModal(props: AuthShareModalProps) {
                 </div>
               </div>
 
+              <div className="box stack-sm">
+                <label className="row-between" style={{ cursor: 'pointer' }}>
+                  <span className="row" style={{ gap: '0.4rem', fontSize: 'var(--fs-sm)', fontWeight: 600 }}>
+                    <Gift size={15} aria-hidden="true" />{' '}
+                    {isTh ? 'โหมดเกาะของขวัญ / การ์ดอวยพร 3D' : '3D Gift / Greeting Card Mode'}
+                  </span>
+                  <input type="checkbox" checked={isGiftMode} onChange={(e) => setIsGiftMode(e.target.checked)} />
+                </label>
+                {isGiftMode ? (
+                  <div className="stack-sm">
+                    <div className="grid-2">
+                      <Field label={isTh ? 'ชื่อผู้รับของขวัญ' : 'Recipient name'}>
+                        {(id) => (
+                          <input
+                            id={id}
+                            className="input"
+                            maxLength={40}
+                            value={giftRecipient}
+                            onChange={(e) => setGiftRecipient(e.target.value)}
+                            placeholder={isTh ? 'เช่น พลอย' : 'e.g. Alex'}
+                          />
+                        )}
+                      </Field>
+                      <Field label={isTh ? 'โอกาสพิเศษ' : 'Occasion'}>
+                        {(id) => (
+                          <select
+                            id={id}
+                            className="select"
+                            value={giftOccasion}
+                            onChange={(e) => setGiftOccasion(e.target.value as GiftIslandMeta['occasion'])}
+                          >
+                            <option value="birthday">{isTh ? 'วันเกิด' : 'Birthday'}</option>
+                            <option value="anniversary">{isTh ? 'วันครบรอบ' : 'Anniversary'}</option>
+                            <option value="celebration">{isTh ? 'ฉลองความสำเร็จ' : 'Celebration'}</option>
+                            <option value="thankyou">{isTh ? 'ขอบคุณ' : 'Thank you'}</option>
+                            <option value="custom">{isTh ? 'อื่น ๆ' : 'Custom'}</option>
+                          </select>
+                        )}
+                      </Field>
+                    </div>
+                    <Field label={isTh ? 'ข้อความหน้าปกการ์ด' : 'Card note'}>
+                      {(id) => (
+                        <input
+                          id={id}
+                          className="input"
+                          maxLength={140}
+                          value={giftNote}
+                          onChange={(e) => setGiftNote(e.target.value)}
+                          placeholder={isTh ? 'สุขสันต์วันเกิด! ชวนเพื่อนมาปล่อยโคมกัน' : 'Happy Birthday! Release a lantern on your island'}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                ) : null}
+              </div>
+
               {error ? <ErrorNote>{error}</ErrorNote> : null}
 
               <button
@@ -235,7 +309,11 @@ export function AuthShareModal(props: AuthShareModalProps) {
                 aria-busy={busy}
                 onClick={() =>
                   run(async () => {
-                    const res = await props.onPublish({ title, slug: sanitizeSlug(slug), isPublic })
+                    const giftMeta: GiftIslandMeta | null =
+                      isGiftMode && giftRecipient.trim()
+                        ? { recipientName: giftRecipient.trim(), occasion: giftOccasion, note: giftNote.trim() || undefined }
+                        : null
+                    const res = await props.onPublish({ title, slug: sanitizeSlug(slug), isPublic, giftMeta })
                     setPublished(res)
                   })
                 }
@@ -266,21 +344,50 @@ export function AuthShareModal(props: AuthShareModalProps) {
                   <span className="field__hint">
                     {t('share.profile')}: <span className="mono">{profileUrl}</span>
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    onClick={() => {
-                      props.onClose()
-                      props.onOpenVisit(published.slug)
-                    }}
-                  >
-                    <Compass size={15} aria-hidden="true" /> {t('share.openVisit')}
-                  </button>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      onClick={() => {
+                        props.onClose()
+                        props.onOpenVisit(published.slug)
+                      }}
+                    >
+                      <Compass size={15} aria-hidden="true" /> {t('share.openVisit')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(embedSnippet)
+                        setEmbedCopied(true)
+                        setTimeout(() => setEmbedCopied(false), 2000)
+                      }}
+                    >
+                      <Code size={14} aria-hidden="true" />{' '}
+                      {embedCopied ? t('common.copied') : isTh ? 'คัดลอกโค้ด Embed' : 'Copy Embed'}
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </>
           ) : error ? (
             <ErrorNote>{error}</ErrorNote>
+          ) : null}
+
+          {props.onDeleteAccountData ? <DeleteAccountSection onDelete={props.onDeleteAccountData} /> : null}
+          {props.onOpenLegal ? (
+            <button
+              type="button"
+              className="btn btn--sm btn--ghost"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => {
+                props.onClose()
+                props.onOpenLegal?.()
+              }}
+            >
+              {isTh ? 'นโยบายความเป็นส่วนตัว (PDPA) · เงื่อนไขการใช้งาน' : 'Privacy (PDPA) · Terms · Refunds'}
+            </button>
           ) : null}
         </>
       )}
@@ -293,20 +400,31 @@ export function AuthShareModal(props: AuthShareModalProps) {
 export function GuestLanternModal({
   worldTitle,
   defaultName,
+  gemsBalance = 0,
+  signedIn = false,
   onClose,
+  onOpenTopUp,
   onSubmit,
 }: {
   worldTitle: string
   defaultName: string
+  gemsBalance?: number
+  signedIn?: boolean
   onClose: () => void
-  onSubmit: (input: { authorName: string; message: string; color: string }) => Promise<void>
+  onOpenTopUp?: () => void
+  onSubmit: (input: { authorName: string; message: string; color: string; tier?: GuestLanternTier }) => Promise<void>
 }) {
-  const { t } = usePrefs()
+  const { t, lang } = usePrefs()
+  const isTh = lang === 'th'
   const [authorName, setAuthorName] = useState(defaultName)
   const [message, setMessage] = useState('')
   const [color, setColor] = useState('warm')
+  const [tier, setTier] = useState<GuestLanternTier>('standard')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  const selectedTier = PAID_LANTERN_TIERS.find((x) => x.tier === tier) ?? PAID_LANTERN_TIERS[0]
+  const needsGems = selectedTier.costGems > 0 && (!signedIn || gemsBalance < selectedTier.costGems)
 
   return (
     <Modal title={t('lantern.title')} onClose={onClose}>
@@ -315,10 +433,15 @@ export function GuestLanternModal({
         className="stack"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (needsGems && onOpenTopUp) {
+            onClose()
+            onOpenTopUp()
+            return
+          }
           setBusy(true)
           setError('')
           try {
-            await onSubmit({ authorName, message, color })
+            await onSubmit({ authorName, message, color, tier })
             onClose()
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
@@ -327,6 +450,43 @@ export function GuestLanternModal({
           }
         }}
       >
+        <div className="field">
+          <div className="row-between">
+            <span className="field__label">{isTh ? 'เลือกประเภทโคมอวยพร' : 'Lantern tier'}</span>
+            {signedIn ? (
+              <span className="field__hint row" style={{ gap: '0.25rem', color: '#7be8ff' }}>
+                <Gem size={12} aria-hidden="true" /> {gemsBalance} Gems
+              </span>
+            ) : null}
+          </div>
+          <div className="grid-2">
+            {PAID_LANTERN_TIERS.map((opt) => (
+              <button
+                key={opt.tier}
+                type="button"
+                className="option"
+                aria-pressed={tier === opt.tier}
+                onClick={() => setTier(opt.tier)}
+              >
+                <span style={{ color: opt.accentHex, fontWeight: 700 }}>
+                  {opt.costGems > 0 ? <Gem size={15} aria-hidden="true" /> : <Flame size={15} aria-hidden="true" />}
+                </span>
+                <span>
+                  <span className="option__title">{isTh ? opt.thaiLabel : opt.label}</span>
+                  <br />
+                  <span className="option__text">
+                    {opt.costGems > 0
+                      ? `${opt.costGems} Gems · +${opt.creatorStardustReward} ✨ ${isTh ? 'ให้เจ้าของเกาะ' : 'to owner'}`
+                      : isTh
+                        ? 'ฟรี ไม่ต้องล็อกอิน'
+                        : 'Free · no sign-in'}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <Field label={t('lantern.name')} hint={t('lantern.nameHint')}>
           {(id) => (
             <input
@@ -354,15 +514,28 @@ export function GuestLanternModal({
             />
           )}
         </Field>
-        <Swatches
-          label={t('lantern.color')}
-          options={COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))}
-          value={color}
-          onChange={setColor}
-        />
+        {tier === 'standard' ? (
+          <Swatches
+            label={t('lantern.color')}
+            options={COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))}
+            value={color}
+            onChange={setColor}
+          />
+        ) : null}
         {error ? <ErrorNote>{error}</ErrorNote> : null}
         <button type="submit" className="btn btn--primary btn--lg btn--block" disabled={busy} aria-busy={busy}>
-          <Flame size={17} aria-hidden="true" /> {busy ? t('lantern.busy') : t('lantern.submit')}
+          {selectedTier.costGems > 0 ? <Gem size={16} aria-hidden="true" /> : <Flame size={17} aria-hidden="true" />}
+          {busy
+            ? t('lantern.busy')
+            : needsGems
+              ? isTh
+                ? `เติม Gems เพื่อส่งโคมนี้ (${selectedTier.costGems} Gems)`
+                : `Top up Gems (${selectedTier.costGems} Gems)`
+              : selectedTier.costGems > 0
+                ? isTh
+                  ? `ปล่อย${selectedTier.thaiLabel} (${selectedTier.costGems} Gems)`
+                  : `Release ${selectedTier.label} (${selectedTier.costGems} Gems)`
+                : t('lantern.submit')}
         </button>
       </form>
     </Modal>

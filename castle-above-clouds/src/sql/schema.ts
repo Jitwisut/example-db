@@ -78,6 +78,14 @@ CREATE TABLE IF NOT EXISTS world_triggers (
   cooldown_sec   INTEGER NOT NULL DEFAULT 5 CHECK (cooldown_sec BETWEEN 3 AND 300)
 );
 
+CREATE TABLE IF NOT EXISTS world_pins (
+  id          INTEGER PRIMARY KEY,
+  building_id INTEGER NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,
+  label       TEXT    NOT NULL,
+  url         TEXT    NOT NULL,
+  icon        TEXT    NOT NULL DEFAULT 'link'
+);
+
 CREATE TABLE IF NOT EXISTS action_log (
   seq      INTEGER PRIMARY KEY AUTOINCREMENT,
   ts       INTEGER NOT NULL,

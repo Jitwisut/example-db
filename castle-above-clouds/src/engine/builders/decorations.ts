@@ -801,6 +801,149 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       p2.rotation.y += dt * 0.25
     })
     marker(g, 'anchor', 0, 3.9, 0)
+  } else if (kind === 'star_orrery') {
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#e6b85c', metalness: 0.72, roughness: 0.25 })
+    const coreGlow = new THREE.MeshBasicMaterial({ color: accentHex || '#ffd978', toneMapped: false })
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 2), coreGlow)
+    core.position.y = 2.6
+    g.add(core)
+
+    const rings: THREE.Mesh[] = []
+    const radii = [1.15, 1.7, 2.25]
+    radii.forEach((rad, i) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rad, 0.045, 12, 56), brassMat)
+      ring.position.y = 2.6
+      ring.rotation.x = 0.55 + i * 0.48
+      ring.rotation.z = i * 0.65
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.14 + i * 0.03, 14, 14), coreGlow)
+      orb.position.set(rad, 0, 0)
+      ring.add(orb)
+      g.add(ring)
+      rings.push(ring)
+    })
+    addAnim((dt, elapsed) => {
+      core.rotation.y += dt * 0.9
+      core.position.y = 2.6 + Math.sin(elapsed * 1.6) * 0.14
+      rings.forEach((r, i) => {
+        r.rotation.y += dt * (0.45 - i * 0.12) * (i % 2 === 0 ? 1 : -1)
+        r.rotation.z += dt * 0.18
+      })
+    })
+    marker(g, 'anchor', 0, 3.5, 0)
+  } else if (kind === 'sky_phoenix') {
+    const pivot = new THREE.Group()
+    const bodyMat = new THREE.MeshBasicMaterial({ color: '#ff9436', toneMapped: false })
+    const tipMat = new THREE.MeshBasicMaterial({ color: '#ffe57f', toneMapped: false })
+    const bird = new THREE.Group()
+
+    const torso = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.35, 10), bodyMat)
+    torso.rotation.x = Math.PI / 2
+    bird.add(torso)
+
+    const crest = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 6), tipMat)
+    crest.position.set(0, 0.22, 0.55)
+    crest.rotation.x = 0.4
+    bird.add(crest)
+
+    const wingGeo = new THREE.BoxGeometry(1.55, 0.05, 0.52)
+    const wingL = new THREE.Group()
+    const wingLMesh = new THREE.Mesh(wingGeo, tipMat)
+    wingLMesh.position.x = -0.82
+    wingL.add(wingLMesh)
+    const wingR = new THREE.Group()
+    const wingRMesh = new THREE.Mesh(wingGeo, tipMat)
+    wingRMesh.position.x = 0.82
+    wingR.add(wingRMesh)
+    bird.add(wingL, wingR)
+
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.6, 8), tipMat)
+    tail.rotation.x = -Math.PI / 2
+    tail.position.set(0, -0.05, -1.25)
+    bird.add(tail)
+
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: '#ff8a3d',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.scale.setScalar(2.6)
+    bird.add(halo)
+
+    const orbitR = 7.4 + (row.id % 3) * 1.1
+    bird.position.set(orbitR, 0, 0)
+    pivot.add(bird)
+    g.add(pivot)
+
+    addAnim((dt, elapsed) => {
+      pivot.rotation.y += dt * 0.36
+      const flap = Math.sin(elapsed * 5.2 + row.id) * 0.55
+      wingL.rotation.z = flap
+      wingR.rotation.z = -flap
+      bird.position.y = Math.sin(elapsed * 1.9 + row.id) * 0.65
+    })
+    marker(g, 'anchor', 0, 2.5, 0)
+  } else if (kind === 'astral_whale') {
+    const pivot = new THREE.Group()
+    const whale = new THREE.Group()
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: '#56c6f5',
+      emissive: '#1e6896',
+      emissiveIntensity: 0.75,
+      roughness: 0.35,
+      metalness: 0.2,
+    })
+    const bellyMat = new THREE.MeshBasicMaterial({ color: '#b4f3ff', toneMapped: false })
+
+    const hull = new THREE.Mesh(new THREE.SphereGeometry(0.95, 22, 16), skinMat)
+    hull.scale.set(0.85, 0.72, 2.35)
+    whale.add(hull)
+
+    const finL = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.55), bellyMat)
+    finL.position.set(-0.95, -0.1, 0.35)
+    finL.rotation.y = 0.35
+    const finR = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.55), bellyMat)
+    finR.position.set(0.95, -0.1, 0.35)
+    finR.rotation.y = -0.35
+    whale.add(finL, finR)
+
+    const fluke = new THREE.Group()
+    fluke.position.set(0, 0, -2.1)
+    const flukeMesh = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.55), bellyMat)
+    flukeMesh.position.z = -0.35
+    fluke.add(flukeMesh)
+    whale.add(fluke)
+
+    const aura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: '#7be8ff',
+        transparent: true,
+        opacity: 0.58,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    aura.scale.setScalar(4.4)
+    whale.add(aura)
+
+    const orbitR = 9.2 + (row.id % 3) * 1.4
+    whale.position.set(orbitR, 0, 0)
+    pivot.add(whale)
+    g.add(pivot)
+
+    addAnim((dt, elapsed) => {
+      pivot.rotation.y -= dt * 0.16
+      whale.position.y = Math.sin(elapsed * 0.9 + row.id) * 0.9
+      fluke.rotation.x = Math.sin(elapsed * 2.4 + row.id) * 0.38
+      finL.rotation.z = Math.sin(elapsed * 1.6 + row.id) * 0.18
+      finR.rotation.z = -Math.sin(elapsed * 1.6 + row.id) * 0.18
+    })
+    marker(g, 'anchor', 0, 2.5, 0)
   } else {
     // fireflies (default fallback)
     const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffd670'

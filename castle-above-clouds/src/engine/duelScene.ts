@@ -49,16 +49,25 @@ export class DuelSceneManager {
     container.position.set(offsetX, 0, 0)
     this.root.add(container)
 
+    const activeBiome = snap.meta.biome ?? 'meadow'
     const islandMap = new Map<number, ReturnType<typeof buildIslandEntity>>()
-    for (const isl of snap.islands.slice(0, 6)) {
+    const rawIslands = snap.islands.slice(0, 6)
+    for (const isl of rawIslands) {
       const pos =
         isl.x !== null && isl.z !== null
           ? { x: Number(isl.x) * 0.85, z: Number(isl.z) * 0.85 }
           : findFreeIslandSpot(isl.id, [...islandMap.values()], Number(isl.radius) || 5.2)
-      const ent = buildIslandEntity(isl, pos, this.mats, false)
-      ent.group.position.y = Math.max(-4, Math.min(8, ent.baseY))
+      const ent = buildIslandEntity(isl, pos, this.mats, false, activeBiome)
       container.add(ent.group)
       islandMap.set(isl.id, ent)
+    }
+    // Normalize vertical offset around y = 0 so high-Elo and low-Elo contenders sit dead-center side-by-side
+    const builtIslands = [...islandMap.values()]
+    if (builtIslands.length > 0) {
+      const avgY = builtIslands.reduce((acc, e) => acc + e.baseY, 0) / builtIslands.length
+      for (const ent of builtIslands) {
+        ent.group.position.y = Math.max(-5, Math.min(5, ent.baseY - avgY))
+      }
     }
 
     const bPositions = new Map<number, { group: THREE.Group; islandGroup: THREE.Group; slots: THREE.Object3D[] }>()
@@ -94,16 +103,18 @@ export class DuelSceneManager {
         toneMapped: false,
       })
       const slots: THREE.Object3D[] = []
+      const winMarkers: THREE.Object3D[] = []
       built.group.traverse((o) => {
         if (o.userData.slot) slots.push(o)
-        if (o.userData.win) {
-          const w = o.userData.win as { w: number; h: number }
-          const quad = new THREE.Mesh(new THREE.PlaneGeometry(w.w, w.h), winMat)
-          quad.position.copy(o.position)
-          quad.rotation.copy(o.rotation)
-          o.parent?.add(quad)
-        }
+        if (o.userData.win) winMarkers.push(o)
       })
+      for (const o of winMarkers) {
+        const w = o.userData.win as { w: number; h: number }
+        const quad = new THREE.Mesh(new THREE.PlaneGeometry(w.w, w.h), winMat)
+        quad.position.copy(o.position)
+        quad.rotation.copy(o.rotation)
+        o.parent?.add(quad)
+      }
       bPositions.set(b.id, { group: built.group, islandGroup: isl.group, slots })
     }
 

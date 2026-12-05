@@ -216,8 +216,10 @@ export class CastleSceneController {
   private ghostTarget: { islandId: number; x: number; z: number; yOffset: number; rotY: number } | null = null
 
   // Camera director
-  private heroPos = new THREE.Vector3(20, 10.5, 30)
-  private heroTarget = new THREE.Vector3(0, 3.8, 0)
+  private heroPos = new THREE.Vector3(19, 11.2, 29)
+  private heroTarget = new THREE.Vector3(0, 3.4, 0)
+  private worldCenter = new THREE.Vector3(0, 0, 0)
+  private worldSpread = 9.0
   private cine:
     | { kind: null }
     | { kind: 'tween'; t: number; dur: number; p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3 }
@@ -740,6 +742,7 @@ export class CastleSceneController {
     this.weather.setPreset(snapshot.meta.weather, !animate)
 
     // 1. Islands
+    const activeBiome = snapshot.meta.biome ?? 'meadow'
     const nextIslands = new Map(snapshot.islands.map((r) => [r.id, r]))
     for (const [id, ent] of [...this.islands]) {
       const next = nextIslands.get(id)
@@ -748,7 +751,8 @@ export class CastleSceneController {
         (Number(next.radius) !== Number(ent.row.radius) ||
           Number(next.seed) !== Number(ent.row.seed) ||
           next.x !== ent.row.x ||
-          next.z !== ent.row.z)
+          next.z !== ent.row.z ||
+          ent.biome !== activeBiome)
       if (!next || changedShape) {
         this.removeIslandEntity(id)
       } else {
@@ -762,7 +766,7 @@ export class CastleSceneController {
           row.x !== null && row.z !== null
             ? { x: Number(row.x), z: Number(row.z) }
             : findFreeIslandSpot(row.id, [...this.islands.values()], Number(row.radius) || 5.2)
-        const ent = buildIslandEntity(row, pos, this.mats, animate)
+        const ent = buildIslandEntity(row, pos, this.mats, animate, activeBiome)
         this.islands.set(row.id, ent)
         this.singleRoot.add(ent.group)
         this.pickables.push(ent.proxy)
@@ -909,6 +913,54 @@ export class CastleSceneController {
 
     this.refreshLampTags()
     this.updateSelectionRing()
+    this.syncWorldCenter()
+  }
+
+  private syncWorldCenter() {
+    if (this.islands.size === 0) {
+      this.worldCenter.set(0, 0, 0)
+      this.worldSpread = 9.0
+    } else {
+      let cx = 0
+      let cy = 0
+      let cz = 0
+      const list = [...this.islands.values()]
+      for (const isl of list) {
+        cx += isl.group.position.x
+        cy += isl.baseY
+        cz += isl.group.position.z
+      }
+      cx /= list.length
+      cy /= list.length
+      cz /= list.length
+
+      let maxExtent = 7.5
+      for (const isl of list) {
+        const dist = Math.hypot(isl.group.position.x - cx, isl.group.position.z - cz) + (Number(isl.row.radius) || 5.2)
+        if (dist > maxExtent) maxExtent = dist
+      }
+      this.worldCenter.set(cx, cy, cz)
+      this.worldSpread = maxExtent
+    }
+
+    this.guestLanterns.group.position.copy(this.worldCenter)
+    if (this.sceneMode === 'single') {
+      this.weather.setFocusCenter(this.worldCenter.x, this.worldCenter.y, this.worldCenter.z)
+    }
+    if (this.championCrown) {
+      this.championCrown.position.set(this.worldCenter.x, this.worldCenter.y + 15.8, this.worldCenter.z - 1.2)
+    }
+  }
+
+  private getHeroCameraView(): { pos: THREE.Vector3; target: THREE.Vector3 } {
+    const scale = Math.max(1, Math.min(2.1, this.worldSpread / 9.5))
+    const target = new THREE.Vector3(this.worldCenter.x, this.worldCenter.y + 3.4, this.worldCenter.z)
+    const pos = new THREE.Vector3(
+      this.worldCenter.x + this.heroPos.x * scale,
+      this.worldCenter.y + this.heroPos.y * scale,
+      this.worldCenter.z + this.heroPos.z * scale,
+    )
+    return { pos, target }
   }
 
   private removeIslandEntity(id: number) {
@@ -1373,6 +1425,7 @@ export class CastleSceneController {
     this.clearLabels('blitz:')
     this.singleRoot.visible = true
     this.controls.maxDistance = 125
+    this.weather.setFocusCenter(0, 0, 0)
     this.weather.setPreset(weather)
     this.syncBlitzPlayers(players, selfId)
     this.flyTo(new THREE.Vector3(0, 12.5, 24.5), new THREE.Vector3(0, 2.6, 0), 1.2)
@@ -1427,7 +1480,7 @@ export class CastleSceneController {
     }
     if (!rank || rank < 1 || rank > 3) return
     const crown = buildChampionCrownMesh(rank, this.TEX)
-    crown.position.set(0, 15.8, -1.2)
+    crown.position.set(this.worldCenter.x, this.worldCenter.y + 15.8, this.worldCenter.z - 1.2)
     crown.scale.setScalar(1.35)
     this.singleRoot.add(crown)
     this.championCrown = crown
@@ -1441,6 +1494,7 @@ export class CastleSceneController {
     this.duelScene.clear()
     this.blitzScene.clear()
     this.singleRoot.visible = false
+    this.weather.setFocusCenter(0, 0, 0)
     this.weather.setPreset('moonlit')
     this.controls.maxDistance = 180
     this.sharedSky.loadArchipelago(nodes)
@@ -1497,19 +1551,20 @@ export class CastleSceneController {
     this.blitzScene.clear()
     this.singleRoot.visible = false
     this.controls.maxDistance = 120
+    this.weather.setFocusCenter(0, 0, 0)
     this.weather.setPreset(weather)
     this.duelScene.loadPair(snapA, snapB)
 
     this.setLabel(
       'duel:A',
       `${ICON_SWORDS}${this.esc(labels.a)}`,
-      (v) => v.set(-DUEL_OFFSET_X, 11.5, 0),
+      (v) => v.set(-DUEL_OFFSET_X, 8.2, 0),
       'rank',
     )
     this.setLabel(
       'duel:B',
       `${ICON_SWORDS}${this.esc(labels.b)}`,
-      (v) => v.set(DUEL_OFFSET_X, 11.5, 0),
+      (v) => v.set(DUEL_OFFSET_X, 8.2, 0),
       'rank',
     )
 
@@ -1517,8 +1572,8 @@ export class CastleSceneController {
   }
 
   updateDuelLabels(labelA: string, labelB: string) {
-    this.setLabel('duel:A', `A · ${this.esc(labelA)}`, (v) => v.set(-DUEL_OFFSET_X, 11.5, 0), 'rank')
-    this.setLabel('duel:B', `B · ${this.esc(labelB)}`, (v) => v.set(DUEL_OFFSET_X, 11.5, 0), 'rank')
+    this.setLabel('duel:A', `A · ${this.esc(labelA)}`, (v) => v.set(-DUEL_OFFSET_X, 8.2, 0), 'rank')
+    this.setLabel('duel:B', `B · ${this.esc(labelB)}`, (v) => v.set(DUEL_OFFSET_X, 8.2, 0), 'rank')
   }
 
   focusDuelSide(side: 'A' | 'B' | 'both', dur = 1.1) {
@@ -1574,7 +1629,7 @@ export class CastleSceneController {
         const id = Number(r[0])
         const get = this.anchorFor(plan.table, id)
         if (!get) return
-        const title = plan.kind === 'order' ? `#${idx + 1} · ID ${id}` : `#${id}`
+        const title = this.esc(plan.kind === 'order' ? `#${idx + 1} · ID ${id}` : `#${id}`)
         const sub = r[1] != null ? String(r[1]) : ''
         this.setLabel(`viz:${plan.table}:${id}`, `${title}${sub ? `<small>${this.esc(sub)}</small>` : ''}`, get, plan.kind === 'order' ? 'rank' : '')
       })
@@ -1921,9 +1976,13 @@ export class CastleSceneController {
     this.flyTo(this.controls.target.clone().add(clamped), this.controls.target.clone(), 0.75)
   }
 
-  resetCamera() {
+  resetCamera(dur = 1.4) {
     this.interruptCamera()
-    this.flyTo(this.heroPos, this.heroTarget, 1.8)
+    const { pos, target } = this.getHeroCameraView()
+    this.flyTo(pos, target, dur)
+    if (dur <= 0) {
+      this.controls.update()
+    }
   }
 
   /** Accessibility: stop auto-orbit and shorten camera flights */
@@ -1975,14 +2034,14 @@ export class CastleSceneController {
   async recordAutoReel(durationSec = 8, onProgress?: (ratio: number) => void): Promise<Blob> {
     const prevRing = this.selectionRing.visible
     this.selectionRing.visible = false
-    const center = new THREE.Vector3(0, 3.6, 0)
+    const center = new THREE.Vector3(this.worldCenter.x, this.worldCenter.y + 3.6, this.worldCenter.z)
     const startAngle = Math.atan2(this.camera.position.x - center.x, this.camera.position.z - center.z)
     this.controls.autoRotate = false
     this.cine = {
       kind: 'reel',
       t: 0,
       dur: durationSec,
-      radius: 28,
+      radius: Math.max(28, this.worldSpread * 2.8),
       startAngle,
       center,
     }
@@ -2143,7 +2202,7 @@ export class CastleSceneController {
       this.cine.t += dt
       const k = clamp01(this.cine.t / this.cine.dur)
       const a = this.cine.startAngle + k * Math.PI * 2
-      const y = 7.5 + Math.sin(k * Math.PI) * 9.5
+      const y = this.cine.center.y + 4.0 + Math.sin(k * Math.PI) * 9.5
       const r = this.cine.radius - Math.sin(k * Math.PI) * 5.0
       this.camera.position.set(
         this.cine.center.x + Math.cos(a) * r,
@@ -2176,7 +2235,7 @@ export class CastleSceneController {
     this.blitzScene.update(dt, this.elapsed)
     if (this.championCrown) {
       this.championCrown.rotation.y += dt * 0.7
-      this.championCrown.position.y = 15.8 + Math.sin(this.elapsed * 1.4) * 0.3
+      this.championCrown.position.y = this.worldCenter.y + 15.8 + Math.sin(this.elapsed * 1.4) * 0.3
     }
 
     // Floating islands gentle bob + rise
@@ -2293,7 +2352,11 @@ export class CastleSceneController {
     this.guestLanterns.update(dt, this.elapsed)
 
     // Motes & particle bursts
-    this.motes.position.y = Math.sin(this.elapsed * 0.2) * 0.4
+    this.motes.position.set(
+      this.sceneMode === 'single' ? this.worldCenter.x : 0,
+      (this.sceneMode === 'single' ? this.worldCenter.y : 0) + Math.sin(this.elapsed * 0.2) * 0.4,
+      this.sceneMode === 'single' ? this.worldCenter.z : 0,
+    )
     this.motes.rotation.y = this.elapsed * 0.012
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const B = this.bursts[i]

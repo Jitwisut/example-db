@@ -300,6 +300,7 @@ export class WeatherSystem {
 
   private tmpColor = new THREE.Color()
   private tmpVec = new THREE.Vector3()
+  private focusCenter = new THREE.Vector3(0, 0, 0)
 
   constructor(
     private scene: THREE.Scene,
@@ -600,6 +601,14 @@ export class WeatherSystem {
     }
   }
 
+  setFocusCenter(x: number, y: number, z: number) {
+    this.focusCenter.set(x, y, z)
+    this.keyLight.target.position.copy(this.focusCenter)
+    this.keyLight.target.updateMatrixWorld()
+    this.rainPoints.position.set(x, y, z)
+    this.snowPoints.position.set(x, y, z)
+  }
+
   update(dt: number, elapsed: number, snap = false) {
     const k = snap ? 1 : Math.min(1, dt * 2.1)
     const t = this.target
@@ -633,8 +642,13 @@ export class WeatherSystem {
 
     this.keyLight.color.lerp(this.tmpColor.set(t.keyColor), k)
     this.keyLight.intensity += (t.keyIntensity - this.keyLight.intensity) * k
+    this.keyLight.target.position.copy(this.focusCenter)
     this.keyLight.position.lerp(
-      this.tmpVec.set(t.celestialPos[0] * 48, Math.max(18, t.celestialPos[1] * 85), t.celestialPos[2] * 48),
+      this.tmpVec.set(
+        this.focusCenter.x + t.celestialPos[0] * 48,
+        this.focusCenter.y + Math.max(18, t.celestialPos[1] * 85),
+        this.focusCenter.z + t.celestialPos[2] * 48,
+      ),
       k,
     )
 

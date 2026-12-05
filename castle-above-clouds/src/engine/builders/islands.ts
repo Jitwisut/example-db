@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { IslandRow } from '../../sql/types'
+import type { IslandBiome, IslandRow } from '../../sql/types'
 import { altY, box, cyl, marker, mesh } from '../geometry'
 import type { MaterialBundle } from '../materials'
 import { fbm, mulberry32, noise3 } from '../noise'
@@ -7,6 +7,7 @@ import { fbm, mulberry32, noise3 } from '../noise'
 export interface IslandEntity {
   id: number
   row: IslandRow
+  biome: IslandBiome
   group: THREE.Group
   capMesh: THREE.Mesh
   proxy: THREE.Mesh
@@ -184,11 +185,20 @@ function addRimStonesAndBushes(
   group.add(stoneInst)
 }
 
+const BIOME_TINTS: Record<IslandBiome, { cap: string; rock: string; emissive?: string } | null> = {
+  meadow: null,
+  crystal: { cap: '#52c6e8', rock: '#4b6b9c', emissive: '#103554' },
+  sakura: { cap: '#e69ac2', rock: '#8b7489', emissive: '#261020' },
+  glacier: { cap: '#d2eefc', rock: '#6b93b8', emissive: '#10293d' },
+  obsidian: { cap: '#3a343b', rock: '#251c24', emissive: '#3d1206' },
+}
+
 export function buildIslandEntity(
   row: IslandRow,
   pos: { x: number; z: number },
   mats: MaterialBundle,
   animate: boolean,
+  biome: IslandBiome = 'meadow',
 ): IslandEntity {
   const r = Math.max(2.0, Math.min(12.0, Number(row.radius) || 5.2))
   const depth = Math.max(4.4, r * 1.25)
@@ -199,11 +209,25 @@ export function buildIslandEntity(
   const baseY = Math.max(-10, Math.min(20, altY(Number(row.altitude) || 1200)))
   g.position.set(pos.x, baseY, pos.z)
 
+  const tint = BIOME_TINTS[biome] ?? null
+  let rockMat: THREE.Material = mats.rock
+  let capMat: THREE.Material = mats.grass
+  if (tint) {
+    const rClone = mats.rock.clone()
+    rClone.color.set(tint.rock)
+    if (tint.emissive) rClone.emissive.set(tint.emissive)
+    rockMat = rClone
+    const cClone = mats.grass.clone()
+    cClone.color.set(tint.cap)
+    if (tint.emissive) cClone.emissive.set(tint.emissive)
+    capMat = cClone
+  }
+
   const rad = outline(r, seed)
-  const body = mesh(islandBodyGeometry(depth, seed, rad), mats.rock, r > 7, true)
+  const body = mesh(islandBodyGeometry(depth, seed, rad), rockMat, r > 7, true)
   g.add(body)
 
-  const capMesh = mesh(capShapeGeometry(rad), mats.grass, false, true)
+  const capMesh = mesh(capShapeGeometry(rad), capMat, false, true)
   capMesh.position.y = 0.02
   capMesh.userData.islandCapId = row.id
   g.add(capMesh)
@@ -233,6 +257,7 @@ export function buildIslandEntity(
   return {
     id: row.id,
     row: { ...row },
+    biome,
     group: g,
     capMesh,
     proxy,

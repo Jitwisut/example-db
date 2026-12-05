@@ -47,7 +47,7 @@ export class CastleDbClient {
     number,
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }
   >()
-  onRestart?: () => void
+  private checkpoint?: { snapshot: WorldSnapshot; actionLog: ActionLogRow[] }
 
   constructor() {
     this.start()
@@ -61,7 +61,12 @@ export class CastleDbClient {
       clearTimeout(entry.timer)
       this.pending.delete(data.id)
       if (data.fatal) entry.reject(new Error(data.fatal))
-      else entry.resolve(data)
+      else {
+        if (data.snapshot && data.actionLog && !data.run?.inTransaction) {
+          this.checkpoint = { snapshot: data.snapshot, actionLog: data.actionLog }
+        }
+        entry.resolve(data)
+      }
     }
     this.worker.onerror = (e) => {
       this.failAll(new Error('SQLite worker error: ' + (e.message || 'unknown')))
@@ -80,7 +85,10 @@ export class CastleDbClient {
     this.worker.terminate()
     this.failAll(new Error('SQL query timed out (> 5s)'))
     this.start()
-    this.onRestart?.()
+    // Restore the last committed scene before accepting subsequent requests.
+    if (this.checkpoint) {
+      this.worker.postMessage({ id: ++this.nextId, type: 'openSnapshot', ...this.checkpoint })
+    }
   }
 
   private send<T>(payload: Record<string, unknown>, timeoutMs = TIMEOUT_MS): Promise<T> {
@@ -107,7 +115,7 @@ export class CastleDbClient {
   runSql(
     sql: string,
     companion?: string,
-    opts?: { source?: ActionLogRow['source']; summary?: string; skipLog?: boolean },
+    opts?: { source?: ActionLogRow['source']; summary?: string; skipLog?: boolean; unlockedItems?: readonly string[] },
   ): Promise<RunSqlReply> {
     return this.send({
       type: 'runSql',
@@ -116,6 +124,7 @@ export class CastleDbClient {
       source: opts?.source,
       summary: opts?.summary,
       skipLog: opts?.skipLog,
+      unlockedItems: opts?.unlockedItems ? [...opts.unlockedItems] : undefined,
     })
   }
 

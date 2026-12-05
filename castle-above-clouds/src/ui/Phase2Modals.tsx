@@ -1,4 +1,4 @@
-import { Award, Check, Compass, Crown, Eye, EyeOff, Hammer, Lock, LogIn, Plus, Shield, Sparkles, Swords } from 'lucide-react'
+import { Award, Check, Compass, Crown, Eye, EyeOff, Flag, Gem, Hammer, Lock, LogIn, Plus, Shield, Sparkles, Swords } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ECONOMY, STARDUST_SHOP } from '../domain/cosmetics'
 import { SEASON_THEMES, eloToSkyAltitude } from '../domain/elo'
@@ -11,12 +11,18 @@ import type {
   Challenge,
   ChallengeEntry,
   ChallengeStatus,
+  ContentReport,
+  ContentReportStatus,
   CosmeticItem,
   PublishedWorld,
+  TopUpOrder,
+  TopUpPackage,
+  WalletLedgerEntry,
   WeatherPreset,
   WorldSnapshot,
 } from '../sql/types'
 import { validateChallengeEntry } from '../sql/validator'
+import { TopUpTabContent, UtilityPacksTabContent, WalletHistoryTabContent } from './TopUpModal'
 import { ErrorNote, Field, Modal, Rank, Stardust } from './kit'
 
 /* ==================== Weekly contest ==================== */
@@ -114,6 +120,9 @@ export function ArenaModal({
                 </div>
               </div>
 
+              {activeChallenge.status !== 'active' ? (
+                <div className="notice notice--brass">{t('arena.closedForEntries')}</div>
+              ) : null}
               {budgetReport && !budgetReport.ok ? (
                 <ErrorNote>{t('arena.cantSubmit', { why: budgetReport.errors.join(' · ') })}</ErrorNote>
               ) : null}
@@ -123,7 +132,7 @@ export function ArenaModal({
                 <button
                   type="button"
                   className="btn btn--primary"
-                  disabled={busy}
+                  disabled={busy || activeChallenge.status !== 'active'}
                   aria-busy={busy}
                   onClick={async () => {
                     if (!session) {
@@ -149,6 +158,7 @@ export function ArenaModal({
                 <button
                   type="button"
                   className="btn"
+                  disabled={activeChallenge.status !== 'active'}
                   onClick={() => {
                     onClose()
                     onBuildForChallenge(activeChallenge)
@@ -223,26 +233,47 @@ export function ArenaModal({
 
 /* ==================== Stardust shop ==================== */
 
+export type ShopTab = 'cosmetics' | 'topup' | 'packs' | 'history'
+
 export function ShopModal({
   session,
+  repoMode = 'local',
+  initialTab = 'cosmetics',
+  topUpPackages,
   onClose,
   onUnlock,
   onEquipItem,
   onEnterDuel,
   onOpenAuth,
+  onCreateCheckout,
+  onBuyUtilityPack,
+  onLoadWalletHistory,
+  onRedeemPromoCode,
+  onOpenRefundPolicy,
 }: {
   session: AuthSession | null
+  repoMode?: 'supabase' | 'local'
+  initialTab?: ShopTab
+  topUpPackages?: TopUpPackage[]
   onClose: () => void
   onUnlock: (itemKey: string) => Promise<void>
   onEquipItem: (item: CosmeticItem) => void
   onEnterDuel: () => void
   onOpenAuth: () => void
+  onCreateCheckout?: (packageId: string) => Promise<TopUpOrder>
+  onBuyUtilityPack?: (packKey: string) => Promise<void>
+  onLoadWalletHistory?: () => Promise<{ orders: TopUpOrder[]; ledger: WalletLedgerEntry[] }>
+  onRedeemPromoCode?: (code: string) => Promise<{ gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number }>
+  onOpenRefundPolicy?: () => void
 }) {
   const { t, lang } = usePrefs()
+  const isTh = lang === 'th'
+  const [tab, setTab] = useState<ShopTab>(initialTab)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [error, setError] = useState('')
 
   const balance = session?.profile.stardust ?? 0
+  const gemsBalance = session?.profile.gems ?? 0
   const unlocked = session?.profile.unlocked_items ?? []
 
   return (
@@ -250,9 +281,18 @@ export function ShopModal({
       <section className="box notice--brass row-between">
         <div className="stack-sm">
           <span className="field__label">{t('shop.balance')}</span>
-          <span style={{ fontSize: 'var(--fs-2xl)' }}>
-            {session ? <Stardust amount={balance} size={22} /> : <span className="text-brass">{t('shop.signInBonus', { n: ECONOMY.startingStardust })}</span>}
-          </span>
+          <div className="row" style={{ gap: '1rem', fontSize: 'var(--fs-2xl)' }}>
+            {session ? (
+              <>
+                <Stardust amount={balance} size={22} />
+                <span className="row" style={{ gap: '0.3rem', color: '#7be8ff', fontWeight: 700 }}>
+                  <Gem size={20} aria-hidden="true" /> <span className="num">{gemsBalance}</span>
+                </span>
+              </>
+            ) : (
+              <span className="text-brass">{t('shop.signInBonus', { n: ECONOMY.startingStardust })}</span>
+            )}
+          </div>
           <span className="field__hint">
             {t('shop.earn', { a: ECONOMY.rewardVote, b: ECONOMY.rewardSubmitChallenge, c: ECONOMY.rewardChampionTop1 })}
           </span>
@@ -270,6 +310,9 @@ export function ShopModal({
               <LogIn size={15} aria-hidden="true" /> {t('nav.signIn')}
             </button>
           ) : null}
+          <button type="button" className="btn btn--primary" onClick={() => setTab('topup')}>
+            <Gem size={15} aria-hidden="true" /> {isTh ? 'เติม Gems' : 'Top Up'}
+          </button>
           <button
             type="button"
             className="btn"
@@ -283,75 +326,139 @@ export function ShopModal({
         </div>
       </section>
 
+      <div className="seg seg--block" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'cosmetics'} className="seg__item" onClick={() => setTab('cosmetics')}>
+          {isTh ? 'ของตกแต่ง 3D' : '3D Cosmetics'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'topup'} className="seg__item" onClick={() => setTab('topup')}>
+          {isTh ? 'เติม Astral Gems' : 'Top Up Gems'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'packs'} className="seg__item" onClick={() => setTab('packs')}>
+          {isTh ? 'AI & สล็อตเกาะ' : 'AI & Slots'}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'history'} className="seg__item" onClick={() => setTab('history')}>
+          {isTh ? 'ประวัติ & โค้ด' : 'History & Code'}
+        </button>
+      </div>
+
       {error ? <ErrorNote>{error}</ErrorNote> : null}
 
-      <div className="gallery">
-        {STARDUST_SHOP.map((item) => {
-          const owned = unlocked.includes(item.key)
-          const canAfford = balance >= item.cost
-          return (
-            <article key={item.key} className={`card ${owned ? 'is-owned' : ''}`}>
-              <div className="card__swatch">
-                <span className={`chip ${item.rarity === 'legendary' ? 'chip--brass' : 'chip--sky'}`}>
-                  {item.rarity === 'legendary' ? <Crown size={11} aria-hidden="true" /> : null}
-                  {t(`shop.rarity.${item.rarity}` as TKey)} · {t(`shop.cat.${item.category}` as TKey)}
-                </span>
-                <span className="card__orb" style={{ '--c': item.previewColor } as React.CSSProperties} aria-hidden="true" />
-              </div>
-              <div className="card__body">
-                <h3 className="card__title">{cosmeticName(item, lang)}</h3>
-                <p className="card__text">{cosmeticDescription(item, lang)}</p>
-                {owned ? (
-                  <button
-                    type="button"
-                    className="btn btn--block"
-                    style={{ color: 'var(--ok)' }}
-                    onClick={() => {
-                      onClose()
-                      onEquipItem(item)
-                    }}
-                  >
-                    <Check size={15} aria-hidden="true" /> {t('shop.owned')}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className={`btn btn--block ${canAfford && session ? 'btn--primary' : ''}`}
-                    disabled={busyKey === item.key || (Boolean(session) && !canAfford)}
-                    aria-busy={busyKey === item.key}
-                    onClick={async () => {
-                      if (!session) {
+      {tab === 'cosmetics' ? (
+        <div className="gallery">
+          {STARDUST_SHOP.map((item) => {
+            const owned = unlocked.includes(item.key)
+            const isGems = item.currency === 'gems'
+            const canAfford = isGems ? gemsBalance >= item.cost : balance >= item.cost
+            return (
+              <article key={item.key} className={`card ${owned ? 'is-owned' : ''}`}>
+                <div className="card__swatch">
+                  <span className={`chip ${item.rarity === 'mythic' || item.rarity === 'legendary' ? 'chip--brass' : 'chip--sky'}`}>
+                    {item.rarity !== 'rare' ? <Crown size={11} aria-hidden="true" /> : null}
+                    {t(`shop.rarity.${item.rarity}` as TKey)} · {t(`shop.cat.${item.category}` as TKey)}
+                  </span>
+                  <span className="card__orb" style={{ '--c': item.previewColor } as React.CSSProperties} aria-hidden="true" />
+                </div>
+                <div className="card__body">
+                  <h3 className="card__title">{cosmeticName(item, lang)}</h3>
+                  <p className="card__text">{cosmeticDescription(item, lang)}</p>
+                  {owned ? (
+                    <button
+                      type="button"
+                      className="btn btn--block"
+                      style={{ color: 'var(--ok)' }}
+                      onClick={() => {
                         onClose()
-                        onOpenAuth()
-                        return
-                      }
-                      setBusyKey(item.key)
-                      setError('')
-                      try {
-                        await onUnlock(item.key)
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : String(e))
-                      } finally {
-                        setBusyKey(null)
-                      }
-                    }}
-                  >
-                    {busyKey === item.key ? (
-                      t('shop.unlocking')
-                    ) : (
-                      <>
-                        {canAfford || !session ? <Sparkles size={15} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
-                        {session && !canAfford ? t('shop.notEnough') : t('shop.unlock')}
-                        <span className="num">{item.cost}</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-            </article>
-          )
-        })}
-      </div>
+                        onEquipItem(item)
+                      }}
+                    >
+                      <Check size={15} aria-hidden="true" /> {t('shop.owned')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn btn--block ${canAfford && session ? 'btn--primary' : ''}`}
+                      disabled={busyKey === item.key}
+                      aria-busy={busyKey === item.key}
+                      onClick={async () => {
+                        if (!session) {
+                          onClose()
+                          onOpenAuth()
+                          return
+                        }
+                        if (!canAfford) {
+                          if (isGems) setTab('topup')
+                          return
+                        }
+                        setBusyKey(item.key)
+                        setError('')
+                        try {
+                          await onUnlock(item.key)
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : String(e))
+                        } finally {
+                          setBusyKey(null)
+                        }
+                      }}
+                    >
+                      {busyKey === item.key ? (
+                        t('shop.unlocking')
+                      ) : (
+                        <>
+                          {isGems ? (
+                            <Gem size={14} aria-hidden="true" />
+                          ) : canAfford || !session ? (
+                            <Sparkles size={15} aria-hidden="true" />
+                          ) : (
+                            <Lock size={14} aria-hidden="true" />
+                          )}
+                          {session && !canAfford
+                            ? isGems
+                              ? isTh
+                                ? 'เติม Gems'
+                                : 'Top Up'
+                              : t('shop.notEnough')
+                            : t('shop.unlock')}
+                          <span className="num">{item.cost}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      ) : tab === 'topup' && onCreateCheckout ? (
+        <TopUpTabContent
+          session={session}
+          repoMode={repoMode}
+          packages={topUpPackages}
+          onCreateCheckout={onCreateCheckout}
+          onOpenAuth={() => {
+            onClose()
+            onOpenAuth()
+          }}
+          onOpenRefundPolicy={() => {
+            onClose()
+            onOpenRefundPolicy?.()
+          }}
+        />
+      ) : tab === 'packs' && onBuyUtilityPack ? (
+        <UtilityPacksTabContent
+          session={session}
+          onBuyPack={onBuyUtilityPack}
+          onOpenAuth={() => {
+            onClose()
+            onOpenAuth()
+          }}
+        />
+      ) : tab === 'history' && onLoadWalletHistory && onRedeemPromoCode ? (
+        <WalletHistoryTabContent
+          session={session}
+          onLoadHistory={onLoadWalletHistory}
+          onRedeemCode={onRedeemPromoCode}
+        />
+      ) : null}
     </Modal>
   )
 }
@@ -363,12 +470,14 @@ interface AdminPanelModalProps {
   session: AuthSession | null
   challenges: Challenge[]
   worlds: PublishedWorld[]
+  reports?: ContentReport[]
   onClose: () => void
   onToggleDevAdmin?: () => Promise<void>
   onCreateChallenge: (input: CreateChallengeInput) => Promise<void>
   onUpdateStatus: (challengeId: string, status: ChallengeStatus) => Promise<void>
   onFinalize: (challengeId: string) => Promise<void>
   onToggleWorldPublic: (worldId: string, isPublic: boolean) => Promise<void>
+  onResolveReport?: (reportId: string, status: Exclude<ContentReportStatus, 'open'>) => Promise<void>
   onOpenAuth: () => void
 }
 
@@ -377,12 +486,14 @@ export function AdminPanelModal({
   session,
   challenges,
   worlds,
+  reports = [],
   onClose,
   onToggleDevAdmin,
   onCreateChallenge,
   onUpdateStatus,
   onFinalize,
   onToggleWorldPublic,
+  onResolveReport,
   onOpenAuth,
 }: AdminPanelModalProps) {
   const { t, lang } = usePrefs()
@@ -577,6 +688,41 @@ export function AdminPanelModal({
               ))}
             </div>
           </section>
+
+          {reports.length > 0 && onResolveReport ? (
+            <section className="stack-sm">
+              <h3 className="section-label row" style={{ gap: '0.35rem' }}>
+                <Flag size={14} aria-hidden="true" />{' '}
+                {lang === 'th' ? `รายการแจ้งรายงานเนื้อหา (${reports.length})` : `Content reports (${reports.length})`}
+              </h3>
+              <div className="list scroll-area" style={{ maxHeight: '12rem' }}>
+                {reports.map((rep) => (
+                  <div key={rep.id} className="list-row">
+                    <div className="list-row__main">
+                      <div className="list-row__title">
+                        [{rep.target_type}] {rep.reason}
+                      </div>
+                      <div className="list-row__meta mono">
+                        {rep.target_id.slice(0, 12)} · {rep.status}
+                      </div>
+                    </div>
+                    {rep.status === 'open' ? (
+                      <div className="row">
+                        <button type="button" className="btn btn--sm btn--primary" onClick={() => onResolveReport(rep.id, 'resolved')}>
+                          {lang === 'th' ? 'จัดการแล้ว' : 'Resolve'}
+                        </button>
+                        <button type="button" className="btn btn--sm btn--ghost" onClick={() => onResolveReport(rep.id, 'dismissed')}>
+                          {lang === 'th' ? 'ยกคำร้อง' : 'Dismiss'}
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="chip">{rep.status}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
         </>
       )}
     </Modal>

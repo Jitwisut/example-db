@@ -1,3 +1,4 @@
+import { SCHEMA_SQL } from './schema'
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -9,6 +10,7 @@ import {
   readSchemaInfo,
   readSnapshot,
   replayActionLog,
+  runGuardedStatements,
   runStatements,
 } from './engine'
 
@@ -128,4 +130,68 @@ describe('SQLite world engine', () => {
     restored.close()
     db.close()
   })
+
+  it('blocks locked cosmetics executed via SQL Runes (including string concatenation) and rolls back cleanly', () => {
+    let db = createDbFromTemplate(SQL, 'starter_keep')
+    const initialDecorCount = readSnapshot(db).decorations.length
+
+    // Direct locked decoration + weather insert must fail and roll back
+    let res = runGuardedStatements(
+      SQL,
+      db,
+      "INSERT INTO decorations (island_id, kind, color) VALUES (1, 'sky_dragon', 'gold'); INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', 'eclipse');",
+      [],
+    )
+    db = res.db
+    expect(res.run.ok).toBe(false)
+    expect(res.run.error).toContain('Locked cosmetic item')
+    expect(readSnapshot(db).decorations).toHaveLength(initialDecorCount)
+    expect(readSnapshot(db).meta.weather).toBe('moonlit')
+
+    // String concatenation bypass attempt ('sky_' || 'dragon') must also fail and roll back
+    res = runGuardedStatements(
+      SQL,
+      db,
+      "INSERT INTO decorations (island_id, kind, color) VALUES (1, 'sky_' || 'dragon', 'purple');",
+      [],
+    )
+    db = res.db
+    expect(res.run.ok).toBe(false)
+    expect(readSnapshot(db).decorations).toHaveLength(initialDecorCount)
+
+    // Locked roof color must fail and roll back
+    res = runGuardedStatements(SQL, db, "UPDATE buildings SET roof_color = 'aurora_roof' WHERE id = 1;", [])
+    db = res.db
+    expect(res.run.ok).toBe(false)
+    expect(readSnapshot(db).buildings.find((b) => b.id === 1)?.roof_color).toBe('red')
+
+    // Once legitimately unlocked, SQL Runes allows inserting the item
+    res = runGuardedStatements(
+      SQL,
+      db,
+      "INSERT INTO decorations (island_id, kind, color) VALUES (1, 'sky_dragon', 'purple');",
+      ['decor:sky_dragon'],
+    )
+    db = res.db
+    expect(res.run.ok).toBe(true)
+    expect(readSnapshot(db).decorations.some((d) => d.kind === 'sky_dragon')).toBe(true)
+    db.close()
+  })
+})
+
+it('keeps blueprint content during replay and SQL export', () => {
+  const initial = createDbFromTemplate(SQL, 'starter_keep')
+  const blueprint = readSnapshot(initial)
+  blueprint.buildings[0].name = 'Blueprint tower'
+  blueprint.meta.biome = 'crystal'
+  blueprint.meta.attribution = '@creator'
+  blueprint.pins = [{ id: 1, building_id: blueprint.buildings[0].id, url: 'https://example.org', label: 'Portfolio', icon: 'link' }]
+  const undone = replayActionLog(SQL, blueprint, [], 0)
+  expect(undone.buildings[0].name).toBe('Blueprint tower')
+  const restored = new SQL.Database()
+  restored.run(SCHEMA_SQL)
+  restored.run(exportSqlScroll(undone))
+  expect(readSnapshot(restored)).toEqual(undone)
+  initial.close()
+  restored.close()
 })

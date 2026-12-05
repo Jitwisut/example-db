@@ -45,6 +45,9 @@ const CATALOG_DESC_EN: Record<string, string> = {
   rune_ring: 'Two counter-rotating rings of glowing runes around the island',
   sky_beacon: 'A brass lighthouse firing a beam straight through the clouds',
   sky_dragon: 'A fantasy dragon circling the castle with glowing crystal scales',
+  star_orrery: 'A brass celestial orrery with golden rings and orbiting planets',
+  sky_phoenix: 'A fiery golden phoenix soaring around your castle with glowing trails',
+  astral_whale: 'A translucent astral whale swimming gently through the clouds',
 }
 
 export function catalogName(item: Pick<CatalogItem, 'label' | 'thaiLabel'>, lang: Lang): string {
@@ -69,6 +72,13 @@ const COSMETIC_DESC_EN: Record<string, string> = {
   'decor:sky_beacon': 'A brass lighthouse that fires a vertical beam through the clouds — visible across the Shared Sky.',
   'weather:eclipse': 'An eclipsed sky with a copper corona, dramatic rim light and drifting embers.',
   'decor:sky_dragon': 'A fantasy dragon that circles your castle on beating wings, with horns and glowing crystal scales.',
+  'biome:sakura': 'Turns your floating island turf into rosy sakura moss with warm stone cliffs.',
+  'biome:crystal': 'Transforms your island into luminous cyan crystal rock with glowing veins.',
+  'biome:volcanic': 'Dark basalt rock veined with warm magma glow beneath your fortress.',
+  'biome:cloud_palace': 'Ivory marble and pearlescent cloud-stone fit for a celestial palace.',
+  'decor:star_orrery': 'An animated brass planetarium with counter-rotating rings and orbiting moons.',
+  'decor:sky_phoenix': 'A mythical golden phoenix circling the castle with fiery wings.',
+  'decor:astral_whale': 'A glowing starlight whale drifting serenely around your floating realm.',
 }
 
 export function cosmeticName(item: CosmeticItem, lang: Lang): string {

@@ -227,6 +227,25 @@ export const th = {
   'err.signInFirst': 'กรุณาเข้าสู่ระบบก่อน',
   'err.noWorld': 'ยังไม่มีข้อมูลเกาะ',
   'err.sql': 'คำสั่ง SQL ผิดพลาด',
+  'err.alreadyJudged': 'คุณโหวตคู่นี้ไปแล้ววันนี้ ไปคู่ถัดไปให้แล้ว',
+  'err.tooManyVotes': 'โหวตเร็วเกินไป พักสักครู่แล้วลองใหม่',
+  'err.votingClosed': 'รอบประกวดนี้ปิดโหวตแล้ว',
+  'err.entriesClosed': 'รอบประกวดนี้ปิดรับผลงานแล้ว',
+  'err.ownWorldOnly': 'ส่งได้เฉพาะเกาะของคุณเอง',
+  'err.notEnoughStardust': 'ผงดาวไม่พอ',
+  'err.alreadyUnlocked': 'ปลดล็อกไอเท็มนี้แล้ว',
+  'err.unknownItem': 'ไม่พบไอเท็มนี้ในร้าน',
+  'err.lockedCosmetic': 'มีไอเท็มหรือสภาพอากาศที่ยังไม่ปลดล็อก กรุณาปลดล็อกในร้านผงดาวก่อน',
+  'err.contestBudget': 'เกาะเกินงบแข่งขัน หรือยังไม่มีอาคารอย่างน้อย 1 หลัง',
+  'err.worldMustBePublic': 'กรุณาตั้งค่าเกาะเป็นสาธารณะก่อนส่งเข้าประกวด',
+  'err.wandRateLimit': 'ใช้คทาเวทมนตร์ AI ครบโควตาแล้ว พักสักครู่หรือใช้โหมดพื้นฐานแทน',
+  'err.notEnoughGems': 'Astral Gems ไม่พอ กดเติมเพิ่มได้ในแท็บเติมเงิน',
+  'err.worldSlotLimit': 'สล็อตบันทึกเกาะเต็มแล้ว สามารถขยายสล็อตเพิ่มได้ในร้านค้า',
+  'err.promoInvalid': 'โค้ดไม่ถูกต้อง หมดอายุ หรือถูกใช้ไปแล้ว',
+  'err.reportLimit': 'แจ้งรายงานครบโควตาวันนี้แล้ว กรุณาลองใหม่พรุ่งนี้',
+  'err.aiCreditsOut': 'ใช้โควตาคทา AI ฟรีวันนี้ครบแล้ว เติมเครดิต AI เพื่อใช้ต่อได้ในร้านค้า',
+  'err.network': 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
+  'arena.closedForEntries': 'รอบนี้ปิดรับผลงานแล้ว ยังโหวตดวลได้',
 
   // Action history (stored with each change)
   'log.moveBuilding': 'ย้ายอาคาร #{id}',
@@ -396,9 +415,11 @@ export const th = {
   'shop.goVote': 'ไปโหวตดวล',
   'shop.rarity.rare': 'หายาก',
   'shop.rarity.legendary': 'ตำนาน',
+  'shop.rarity.mythic': 'มิธิก',
   'shop.cat.decoration': 'ของตกแต่ง',
   'shop.cat.roof': 'หลังคา',
   'shop.cat.weather': 'สภาพอากาศ',
+  'shop.cat.biome': 'ธีมเกาะ',
   'shop.owned': 'มีแล้ว · ใช้เลย',
   'shop.unlock': 'ปลดล็อก',
   'shop.unlocking': 'กำลังปลดล็อก…',
@@ -644,6 +665,14 @@ export const th = {
   'roof.cream': 'งาช้าง',
   'roof.crystal': 'คริสตัล',
   'roof.aurora_roof': 'ออโรร่า',
+
+  // Top-up & Wallet toasts
+  'topup.success': 'เติม Astral Gems +{n} สำเร็จ!',
+  'topup.cancelled': 'ยกเลิกการชำระเงินแล้ว',
+  'topup.webhookPending': 'ได้รับคำสั่งชำระเงินแล้ว กำลังรอ Webhook ยืนยันยอด Gems...',
+  'err.promoAlreadyRedeemed': 'คุณได้ใช้รหัสโปรโมชันนี้ไปแล้ว',
+  'err.seasonXpLow': 'Season XP ยังไม่ถึงระดับที่กำหนด ลองไปโหวตดวลหรือแข่ง Sky Blitz เพิ่มนะ',
+  'err.ownBlueprint': 'ไม่สามารถซื้อแบบแปลนเกาะของตัวเองได้',
 } as const
 
 export type TKey = keyof typeof th

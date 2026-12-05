@@ -132,36 +132,65 @@ export class GuestLanternSystem {
 
     lanterns.forEach((data, idx) => {
       if (this.items.has(data.id)) return
-      const colHex = lightColor(data.color).hex
+      const tier = data.tier ?? 'standard'
+      const tierScale = tier === 'dragon' ? 1.48 : tier === 'fireworks' ? 1.24 : tier === 'golden' ? 1.15 : 1.0
+      const colHex =
+        tier === 'golden'
+          ? '#ffd966'
+          : tier === 'fireworks'
+            ? '#ff7be5'
+            : tier === 'dragon'
+              ? '#b48cff'
+              : lightColor(data.color).hex
       const col = new THREE.Color(colHex)
       const g = new THREE.Group()
 
-      // Traditional floating sky paper lantern silhouette
+      // Traditional floating sky paper lantern silhouette (enhanced for paid tiers)
       const paper = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.24, 0.18, 0.44, 32),
-        new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(1.35), toneMapped: false }),
+        new THREE.CylinderGeometry(0.24 * tierScale, 0.18 * tierScale, 0.44 * tierScale, 32),
+        new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(tier === 'standard' ? 1.35 : 1.65), toneMapped: false }),
       )
       g.add(paper)
 
       const rim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.18, 0.018, 8, 36),
-        new THREE.MeshBasicMaterial({ color: '#3b2416' }),
+        new THREE.TorusGeometry(0.18 * tierScale, 0.018 * tierScale, 8, 36),
+        new THREE.MeshBasicMaterial({ color: tier === 'standard' ? '#3b2416' : '#ffd86b' }),
       )
       rim.rotation.x = Math.PI / 2
-      rim.position.y = -0.22
+      rim.position.y = -0.22 * tierScale
       g.add(rim)
+
+      if (tier !== 'standard') {
+        const crownRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.38 * tierScale, 0.018, 10, 42),
+          new THREE.MeshBasicMaterial({ color: colHex, toneMapped: false }),
+        )
+        crownRing.rotation.x = Math.PI / 2.6
+        g.add(crownRing)
+      }
+      if (tier === 'fireworks' || tier === 'dragon') {
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2
+          const spark = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.06 * tierScale, 0),
+            new THREE.MeshBasicMaterial({ color: '#fff3a8', toneMapped: false }),
+          )
+          spark.position.set(Math.cos(a) * 0.52 * tierScale, Math.sin(k * 1.3) * 0.25, Math.sin(a) * 0.52 * tierScale)
+          g.add(spark)
+        }
+      }
 
       const halo = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: this.TEX.glow,
           color: colHex,
           transparent: true,
-          opacity: 0.72,
+          opacity: tier === 'standard' ? 0.72 : 0.9,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         }),
       )
-      halo.scale.setScalar(1.85)
+      halo.scale.setScalar(1.85 * tierScale)
       g.add(halo)
 
       const proxy = new THREE.Mesh(

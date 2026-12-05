@@ -10,12 +10,21 @@ interface MagicWandBarProps {
   open: boolean
   snapshot: WorldSnapshot | null
   unlockedItems: readonly string[]
+  getAccessToken?: () => Promise<string | null>
   onClose: () => void
   onExecuteSpell: (spell: MagicSpellResult) => Promise<void>
   onOpenInRuneSql: (sql: string) => void
 }
 
-export function MagicWandBar({ open, snapshot, unlockedItems, onClose, onExecuteSpell, onOpenInRuneSql }: MagicWandBarProps) {
+export function MagicWandBar({
+  open,
+  snapshot,
+  unlockedItems,
+  getAccessToken,
+  onClose,
+  onExecuteSpell,
+  onOpenInRuneSql,
+}: MagicWandBarProps) {
   const { t, lang } = usePrefs()
   const [prompt, setPrompt] = useState('')
   const [casting, setCasting] = useState(false)
@@ -33,7 +42,8 @@ export function MagicWandBar({ open, snapshot, unlockedItems, onClose, onExecute
     if (textOverride) setPrompt(textOverride)
     setCasting(true)
     try {
-      setPreview(await castMagicWand(q, snapshot, unlockedItems))
+      const accessToken = getAccessToken ? await getAccessToken().catch(() => null) : null
+      setPreview(await castMagicWand(q, snapshot, unlockedItems, { accessToken }))
     } finally {
       setCasting(false)
     }

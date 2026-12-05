@@ -1,19 +1,32 @@
 import type {
   ActionLogRow,
+  BlueprintItem,
   Challenge,
   ChallengeBudget,
   ChallengeEntry,
   ChallengeStatus,
+  ContentReport,
+  ContentReportStatus,
+  ContentReportTarget,
   DuelMatchup,
   DuelVoteResult,
+  GiftIslandMeta,
   GuestLantern,
+  GuestLanternTier,
   Profile,
   PublishedWorld,
+  SeasonInfo,
+  SeasonProgress,
+  ServerBlitzMatch,
   SkyBridge,
   SkyBridgeType,
   SkyGuild,
+  TopUpOrder,
+  TopUpPackage,
+  WalletLedgerEntry,
   WeatherPreset,
   WorldSnapshot,
+  WorldTrophy,
 } from '../sql/types'
 
 export interface AuthSession {
@@ -30,12 +43,23 @@ export interface SaveWorldInput {
   actionLog: ActionLogRow[]
   thumbnailDataUrl?: string | null
   isPublic: boolean
+  giftMeta?: GiftIslandMeta | null
 }
 
 export interface ReleaseLanternInput {
   authorName: string
   message: string
   color: string
+  tier?: GuestLanternTier
+}
+
+export interface PublishBlueprintInput {
+  title: string
+  description: string
+  kind: 'island' | 'triggers'
+  sourceWorldId?: string | null
+  snapshot: WorldSnapshot
+  priceGems: number
 }
 
 export interface CreateChallengeInput {
@@ -92,6 +116,7 @@ export interface CloudRepository {
 
   // Auth
   getSession(): Promise<AuthSession | null>
+  getAccessToken?(): Promise<string | null>
   onAuthChange(cb: (session: AuthSession | null) => void): () => void
   signInWithGoogle(): Promise<AuthSession | null>
   signInWithEmail(email: string, password: string): Promise<AuthSession>
@@ -142,6 +167,34 @@ export interface CloudRepository {
   createSkyGuild(input: CreateSkyGuildInput): Promise<SkyGuild>
   joinSkyGuild(guildId: string, worldId: string): Promise<SkyGuild>
   leaveSkyGuild(guildId: string, worldId: string): Promise<void>
-  awardBlitzReward(placement: number, participants: number): Promise<{ stardustAwarded: number; newBalance: number }>
+  awardBlitzReward(placement: number, participants: number, matchId?: string): Promise<{ stardustAwarded: number; newBalance: number }>
   getRealtimeClient?(): unknown
+
+  // Production Trust, Moderation & PDPA (Phase 1)
+  listPublicWorldSummaries?(sort?: 'recent' | 'popular' | 'elo', limit?: number): Promise<PublishedWorld[]>
+  reportContent(targetType: ContentReportTarget, targetId: string, reason: string): Promise<ContentReport>
+  listContentReports(): Promise<ContentReport[]>
+  resolveContentReport(reportId: string, status: Exclude<ContentReportStatus, 'open'>, note?: string): Promise<void>
+  deleteMyAccountData(): Promise<{ deleted: boolean; worldsRemoved: number }>
+
+  // Wallet, Top-Up & Utility Packs (Phase 2)
+  listTopUpPackages(): Promise<TopUpPackage[]>
+  createTopUpCheckout(packageId: string): Promise<TopUpOrder>
+  listTopUpOrders(): Promise<TopUpOrder[]>
+  listWalletLedger(limit?: number): Promise<WalletLedgerEntry[]>
+  purchaseUtilityPack(packKey: string): Promise<{ gems: number; ai_credits: number; max_world_slots: number }>
+  redeemPromoCode(code: string): Promise<{ gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number; message: string }>
+
+  // Island Value: Paid Lanterns, Legacy Trophies & Sky Season Pass (Phase 3)
+  listWorldTrophies(worldId: string): Promise<WorldTrophy[]>
+  getActiveSeason(): Promise<{ season: SeasonInfo; progress: SeasonProgress } | null>
+  unlockSeasonPass(seasonId: string): Promise<{ gems: number; has_premium: boolean }>
+  claimSeasonReward(seasonId: string, level: number, track: 'free' | 'premium'): Promise<{ ok: boolean; stardust: number; unlocked_items: string[]; ai_credits: number }>
+
+  // Creator Blueprint Marketplace & Server-Authoritative Blitz (Phase 4)
+  listBlueprints(): Promise<BlueprintItem[]>
+  publishBlueprint(input: PublishBlueprintInput): Promise<BlueprintItem>
+  purchaseBlueprint(blueprintId: string): Promise<{ blueprint: BlueprintItem; gems: number }>
+  createServerBlitzMatch?(roomCode: string, themeId: string, durationSec: number): Promise<ServerBlitzMatch | null>
+  submitServerBlitzVote?(matchId: string, targetUserId: string, stars: number): Promise<void>
 }

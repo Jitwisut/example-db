@@ -1,10 +1,12 @@
 import type { Database, SqlJsStatic, SqlValue } from 'sql.js'
+import { findLockedCosmeticsInSnapshot } from '../domain/cosmetics'
 import { MAPPED_TABLES, SCHEMA_SQL } from './schema'
 import { TEMPLATES, interpolateSql, sqlLiteral } from './templates'
 import type {
   ActionLogRow,
   BuildingRow,
   DecorationRow,
+  IslandBiome,
   IslandRow,
   LanternRow,
   MappedTable,
@@ -19,6 +21,7 @@ import type {
   TemplateId,
   WeatherPreset,
   WorldMeta,
+  WorldPinRow,
   WorldSnapshot,
   WorldTriggerRow,
 } from './types'
@@ -120,6 +123,76 @@ export function runStatements(db: Database, sql: string, maxRows = 400): RunResu
   }
 }
 
+/**
+ * Execute arbitrary SQL statements and verify the resulting database state does
+ * not introduce any Stardust Shop cosmetic that the player has not unlocked.
+ * Restores the database state completely if a locked item is detected (even via
+ * SQL expressions such as `'sky_' || 'dragon'` or triggers).
+ */
+export function runGuardedStatements(
+  SQL: SqlJsStatic,
+  db: Database,
+  sql: string,
+  unlockedItems?: readonly string[],
+  maxRows = 400,
+): { db: Database; run: RunResult } {
+  if (unlockedItems === undefined) {
+    return { db, run: runStatements(db, sql, maxRows) }
+  }
+
+  const wasInTx = inTransaction(db)
+  const beforeBytes = wasInTx ? null : db.export()
+  const beforeSnap = wasInTx ? readSnapshot(db) : null
+  const beforeLog = wasInTx ? readActionLog(db) : null
+  if (wasInTx) {
+    try {
+      db.exec('SAVEPOINT cac_unlock_guard;')
+    } catch {
+      // ignore if savepoint cannot be established
+    }
+  }
+
+  const run = runStatements(db, sql, maxRows)
+  const locked = findLockedCosmeticsInSnapshot(readSnapshot(db), unlockedItems)
+  if (locked.length > 0) {
+    let restored = db
+    if (beforeBytes) {
+      db.close()
+      restored = new SQL.Database(beforeBytes)
+      restored.run('PRAGMA foreign_keys = ON;')
+    } else {
+      try {
+        db.exec('ROLLBACK TO SAVEPOINT cac_unlock_guard; RELEASE SAVEPOINT cac_unlock_guard;')
+      } catch {
+        if (beforeSnap && beforeLog) {
+          db.close()
+          restored = createDbFromSnapshot(SQL, beforeSnap, beforeLog)
+        }
+      }
+    }
+    return {
+      db: restored,
+      run: {
+        ok: false,
+        results: [],
+        error: `Locked cosmetic item: ${locked.map((c) => c.key).join(', ')}`,
+        inTransaction: inTransaction(restored),
+        ms: run.ms,
+      },
+    }
+  }
+
+  if (wasInTx && inTransaction(db)) {
+    try {
+      db.exec('RELEASE SAVEPOINT cac_unlock_guard;')
+    } catch {
+      // user SQL may have already committed or rolled back
+    }
+  }
+
+  return { db, run }
+}
+
 function rowsToObjects<T>(res: QueryResult): T[] {
   if (!res.ok) return []
   return res.rows.map(
@@ -142,15 +215,23 @@ export function readMeta(db: Database): WorldMeta {
   const template: TemplateId =
     rawTemplate && rawTemplate in TEMPLATES ? rawTemplate : 'starter_keep'
 
+  const rawBiome = map.get('biome') as IslandBiome | undefined
+  const validBiomes: IslandBiome[] = ['meadow', 'crystal', 'sakura', 'obsidian', 'glacier']
+  const biome = rawBiome && validBiomes.includes(rawBiome) ? rawBiome : undefined
+  const attribution = map.get('attribution') || undefined
+
   return {
     title: map.get('title') || 'Untitled Sky Castle',
     weather,
     template,
     description: map.get('description') || '',
+    ...(biome ? { biome } : {}),
+    ...(attribution ? { attribution } : {}),
   }
 }
 
 export function readSnapshot(db: Database): WorldSnapshot {
+  const pins = rowsToObjects<WorldPinRow>(queryOnce(db, 'SELECT * FROM world_pins ORDER BY id'))
   return {
     meta: readMeta(db),
     islands: rowsToObjects<IslandRow>(queryOnce(db, 'SELECT * FROM islands ORDER BY id')),
@@ -162,6 +243,7 @@ export function readSnapshot(db: Database): WorldSnapshot {
     lanterns: rowsToObjects<LanternRow>(queryOnce(db, 'SELECT * FROM lanterns ORDER BY id')),
     routes: rowsToObjects<RouteRow>(queryOnce(db, 'SELECT * FROM routes ORDER BY id')),
     triggers: rowsToObjects<WorldTriggerRow>(queryOnce(db, 'SELECT * FROM world_triggers ORDER BY id')),
+    ...(pins.length > 0 ? { pins } : {}),
   }
 }
 
@@ -242,6 +324,12 @@ export function createDbFromSnapshot(
       'description',
       snapshot.meta.description ?? '',
     ])
+    if (snapshot.meta.biome) {
+      exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['biome', snapshot.meta.biome])
+    }
+    if (snapshot.meta.attribution) {
+      exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['attribution', snapshot.meta.attribution])
+    }
 
     for (const isl of snapshot.islands) {
       exec(
@@ -319,6 +407,12 @@ export function createDbFromSnapshot(
         ],
       )
     }
+    for (const pin of snapshot.pins ?? []) {
+      exec(
+        'INSERT INTO world_pins (id, building_id, label, url, icon) VALUES (?, ?, ?, ?, ?)',
+        [pin.id, pin.building_id, pin.label, pin.url, pin.icon ?? 'link'],
+      )
+    }
     for (const entry of actionLog) {
       exec('INSERT INTO action_log (ts, source, summary, sql_text) VALUES (?, ?, ?, ?)', [
         entry.ts,
@@ -384,11 +478,13 @@ export function execUiMutation(
 /** Build a fresh snapshot by replaying the base template + first `stepCount` action_log entries */
 export function replayActionLog(
   SQL: SqlJsStatic,
-  baseTemplate: TemplateId,
+  baseTemplate: TemplateId | WorldSnapshot,
   actionLog: ActionLogRow[],
   stepCount: number,
 ): WorldSnapshot {
-  const tempDb = createDbFromTemplate(SQL, baseTemplate)
+  const tempDb = typeof baseTemplate === 'string'
+    ? createDbFromTemplate(SQL, baseTemplate)
+    : createDbFromSnapshot(SQL, baseTemplate, [])
   try {
     const limit = Math.max(0, Math.min(stepCount, actionLog.length))
     for (let i = 0; i < limit; i++) {
@@ -420,6 +516,11 @@ export function exportSqlScroll(snapshot: WorldSnapshot): string {
     `  ('description', ${sqlLiteral(snapshot.meta.description)});`,
     '',
   ]
+
+  for (const key of ['biome', 'attribution'] as const) {
+    const value = snapshot.meta[key]
+    if (value) lines.push(`INSERT OR REPLACE INTO world_meta (key, value) VALUES (${sqlLiteral(key)}, ${sqlLiteral(value)});`)
+  }
 
   for (const isl of snapshot.islands) {
     lines.push(
@@ -463,6 +564,10 @@ export function exportSqlScroll(snapshot: WorldSnapshot): string {
         `INSERT INTO world_triggers (id, name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (${tr.id}, ${sqlLiteral(tr.name)}, ${sqlLiteral(tr.event_type)}, ${sqlLiteral(tr.condition_json)}, ${sqlLiteral(tr.sql_action)}, ${tr.enabled}, ${tr.cooldown_sec});`,
       )
     }
+  }
+  for (const pin of snapshot.pins ?? []) {
+    const values = [pin.id, pin.building_id, pin.label, pin.url, pin.icon].map(sqlLiteral)
+    lines.push(`INSERT INTO world_pins (id, building_id, label, url, icon) VALUES (${values.join(', ')});`)
   }
   return lines.join('\n')
 }
