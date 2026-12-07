@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import initSqlJs, { type Database } from 'sql.js'
+import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js'
 import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url'
 import {
   appendActionLog,
@@ -13,11 +13,20 @@ import {
   readSnapshot,
   replayActionLog,
   runGuardedStatements,
-  runStatements,
 } from './engine'
 import type { ActionLogRow, SqlParam, TemplateId, WorldSnapshot } from './types'
 
-const sqlReady = initSqlJs({ locateFile: () => wasmUrl })
+let sqlReadyPromise: Promise<SqlJsStatic> | null = null
+
+function getSql(): Promise<SqlJsStatic> {
+  if (!sqlReadyPromise) {
+    sqlReadyPromise = initSqlJs({ locateFile: () => wasmUrl }).catch((err) => {
+      sqlReadyPromise = null
+      throw err
+    })
+  }
+  return sqlReadyPromise
+}
 
 let db: Database | null = null
 let baseTemplate: TemplateId | WorldSnapshot = 'starter_keep'
@@ -50,17 +59,18 @@ type WorkerRequest =
     }
   | { id: number; type: 'query'; sql: string; params?: SqlParam[] }
   | { id: number; type: 'undo' }
-  | { id: number; type: 'redo' }
+  | { id: number; type: 'redo'; unlockedItems?: string[] }
   | { id: number; type: 'replay'; stepCount: number }
   | { id: number; type: 'schema' }
   | { id: number; type: 'exportBytes' }
 
 async function handle(req: WorkerRequest) {
-  const SQL = await sqlReady
+  const SQL = await getSql()
 
   switch (req.type) {
     case 'openTemplate': {
       db?.close()
+      db = null
       baseTemplate = req.templateId
       redoStack = []
       db = createDbFromTemplate(SQL, req.templateId)
@@ -75,6 +85,7 @@ async function handle(req: WorkerRequest) {
 
     case 'openSnapshot': {
       db?.close()
+      db = null
       const { replayBase, ...opened } = req.snapshot
       baseTemplate = replayBase ?? (req.actionLog.length ? opened.meta.template : opened)
       redoStack = []
@@ -95,6 +106,7 @@ async function handle(req: WorkerRequest) {
       const actionLog = readActionLog(cur)
       return {
         ...res,
+        inTransaction: inTransaction(cur),
         snapshot: currentSnapshot(cur),
         actionLog,
         canUndo: actionLog.length > 0,
@@ -149,10 +161,11 @@ async function handle(req: WorkerRequest) {
       }
       const popped = log[log.length - 1]
       const remaining = log.slice(0, -1)
-      redoStack.push(popped)
       const nextSnap = replayActionLog(SQL, baseTemplate, remaining, remaining.length)
+      const nextDb = createDbFromSnapshot(SQL, nextSnap, remaining)
       cur.close()
-      db = createDbFromSnapshot(SQL, nextSnap, remaining)
+      db = nextDb
+      redoStack.push(popped)
       return {
         ok: true,
         undone: popped.summary,
@@ -165,7 +178,7 @@ async function handle(req: WorkerRequest) {
 
     case 'redo': {
       const cur = ensureDb()
-      const nextEntry = redoStack.pop()
+      const nextEntry = redoStack[redoStack.length - 1]
       if (!nextEntry) {
         const log = readActionLog(cur)
         return {
@@ -176,15 +189,27 @@ async function handle(req: WorkerRequest) {
           canRedo: false,
         }
       }
-      const run = runStatements(cur, nextEntry.sql_text)
+      const prevSnapshot = currentSnapshot(cur)
+      const prevLog = readActionLog(cur)
+      const guarded = runGuardedStatements(SQL, cur, nextEntry.sql_text, req.unlockedItems)
+      db = guarded.db
+      const run = guarded.run
       if (run.ok) {
-        appendActionLog(cur, nextEntry.source, nextEntry.summary, nextEntry.sql_text)
+        redoStack.pop()
+        appendActionLog(db, nextEntry.source, nextEntry.summary, nextEntry.sql_text)
+      } else {
+        // Restore pre-redo state so a partial multi-statement failure never leaves half-committed writes
+        const restored = createDbFromSnapshot(SQL, prevSnapshot, prevLog)
+        db.close()
+        db = restored
       }
-      const actionLog = readActionLog(cur)
+      const actionLog = readActionLog(db)
       return {
         ok: run.ok,
-        redone: nextEntry.summary,
-        snapshot: currentSnapshot(cur),
+        inTransaction: inTransaction(db),
+        error: run.error,
+        redone: run.ok ? nextEntry.summary : undefined,
+        snapshot: currentSnapshot(db),
         actionLog,
         canUndo: actionLog.length > 0,
         canRedo: redoStack.length > 0,
@@ -217,15 +242,23 @@ async function handle(req: WorkerRequest) {
 
 let queue = Promise.resolve()
 self.onmessage = ({ data }: MessageEvent<WorkerRequest>) => {
-  queue = queue.then(async () => {
-    try {
-      const reply = await handle(data)
-      self.postMessage({ id: data.id, ...reply })
-    } catch (err) {
-      self.postMessage({
-        id: data.id,
-        fatal: err instanceof Error ? err.message : String(err),
-      })
-    }
-  })
+  if (!data || typeof data.id !== 'number' || typeof data.type !== 'string') {
+    return
+  }
+  const req = data
+  queue = queue
+    .then(async () => {
+      try {
+        const reply = await handle(req)
+        self.postMessage({ id: req.id, ...reply })
+      } catch (err) {
+        self.postMessage({
+          id: req.id,
+          fatal: err instanceof Error ? err.message : String(err),
+        })
+      }
+    })
+    .catch(() => {
+      // Never allow queue rejection to permanently deadlock subsequent messages
+    })
 }

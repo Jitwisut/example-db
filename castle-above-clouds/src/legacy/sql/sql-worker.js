@@ -1,27 +1,29 @@
 /* =====================================================================
-   sql-worker.js · SQLite ที่รันอยู่ใน Web Worker
+   sql-worker.js · SQLite ที่รันอยู่ใน Web Worker (Self-hosted WASM)
    ---------------------------------------------------------------------
-   ใช้ sql.js (SQLite ที่คอมไพล์เป็น WebAssembly) รันใน thread แยก
-   หน้าเว็บจึงไม่ค้างแม้คำสั่ง SQL จะช้า
-
-   worker นี้ "ไม่รู้จัก" ปราสาทเลย: หน้าเว็บส่ง SQL มา → worker รัน → ส่งแถวกลับ
-   SQL ทุกคำสั่งที่เว็บใช้อยู่ใน queries.js และโฟลเดอร์ sql/
-
-   มีฐานข้อมูล 2 ก้อนแยกกัน
-     castle  เมืองลอยฟ้า (islands, buildings, residents, lanterns, routes)
-     lab     ห้องทดลอง SQL injection (accounts, vault)
+   ใช้ sql.js จาก local node_modules (bundle โดย Vite) ไม่มี external CDN
    ===================================================================== */
 
-const SQLJS_URL = 'https://cdn.jsdelivr.net/npm/sql.js@1.10.3/dist/'
-importScripts(SQLJS_URL + 'sql-wasm.js')
+import initSqlJs from 'sql.js'
+import wasmUrl from 'sql.js/dist/sql-wasm.wasm?url'
 
-const sqlReady = initSqlJs({ locateFile: file => SQLJS_URL + file })
-const databases = {}   // name → SQL.Database
+let sqlReadyPromise = null
+function getSql() {
+  if (!sqlReadyPromise) {
+    sqlReadyPromise = initSqlJs({ locateFile: () => wasmUrl }).catch(err => {
+      sqlReadyPromise = null
+      throw err
+    })
+  }
+  return sqlReadyPromise
+}
+
+const databases = new Map()   // name → SQL.Database
 
 const errorText = e => String(e?.message ?? e)
 
 function getDatabase(name) {
-  const db = databases[name]
+  const db = databases.get(String(name ?? ''))
   if (!db) throw new Error(`database "${name}" is not open`)
   return db
 }
@@ -84,31 +86,36 @@ function runStatements(db, sql, maxRows) {
 /* ---------------------------------------------------------------------
    คำสั่งที่หน้าเว็บส่งมาได้ (type → ฟังก์ชัน)
    --------------------------------------------------------------------- */
-const handlers = {
+const handlers = Object.assign(Object.create(null), {
 
   /* เปิดฐานข้อมูล: จากไฟล์ .db (bytes) ถ้ามี ไม่งั้นสร้างใหม่จากสคริปต์ SQL (setupSql) */
   open({ name, bytes, setupSql }, SQL) {
-    databases[name]?.close()
-    delete databases[name]
+    const key = String(name ?? '')
+    const prev = databases.get(key)
+    if (prev) {
+      databases.delete(key)
+      try { prev.close() } catch { /* ignore */ }
+    }
 
     let source = 'seed', error = null
     if (bytes) {
       try {
         const db = new SQL.Database(new Uint8Array(bytes))
         db.exec('SELECT count(*) FROM sqlite_master')   // อ่านไม่ได้ = ไฟล์เสีย
-        databases[name] = db
+        databases.set(key, db)
         source = 'file'
       } catch (e) {
         error = errorText(e)
         source = 'seed-fallback'
       }
     }
-    if (!databases[name]) {
-      databases[name] = new SQL.Database()
-      databases[name].run(setupSql)
+    if (!databases.has(key)) {
+      const db = new SQL.Database()
+      db.run(setupSql)
+      databases.set(key, db)
     }
     // ค่านี้ไม่ถูกเก็บในไฟล์ ต้องเปิดใหม่ทุกครั้ง
-    databases[name].run('PRAGMA foreign_keys = ON;')
+    databases.get(key).run('PRAGMA foreign_keys = ON;')
     return { source, error }
   },
 
@@ -137,14 +144,17 @@ const handlers = {
     db.run('PRAGMA foreign_keys = ON;')   // export() เปิด connection ใหม่ ต้องเปิด FK อีกครั้ง
     return { bytes }
   },
-}
+})
 
 self.onmessage = async ({ data }) => {
+  if (!data || typeof data !== 'object') return
   const { id, type, ...args } = data
   let reply
   try {
-    const SQL = await sqlReady
-    if (!handlers[type]) throw new Error(`unknown message type "${type}"`)
+    const SQL = await getSql()
+    if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(handlers, type)) {
+      throw new Error(`unknown message type "${String(type)}"`)
+    }
     reply = await handlers[type](args, SQL)
   } catch (e) {
     reply = { fatal: errorText(e) }

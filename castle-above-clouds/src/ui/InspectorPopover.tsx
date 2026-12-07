@@ -1,5 +1,5 @@
 import { ExternalLink, Flame, Lightbulb, LightbulbOff, Link2, Move, RotateCw, Trash2, UserPlus } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { isItemUnlocked } from '../domain/cosmetics'
 import { findCatalogItem } from '../engine/catalog'
 import { COLOR_PALETTE, ROOF_PALETTE, lightColor } from '../engine/colors'
@@ -35,6 +35,10 @@ interface InspectorPopoverProps {
   onDeleteBuildingPin?: (pinId: number) => void
 }
 
+function isSafeHttpsUrl(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(raw.trim())
+}
+
 export function InspectorPopover(props: InspectorPopoverProps) {
   const { selection, guestLantern, snapshot, readOnly } = props
   const { t, lang } = usePrefs()
@@ -43,6 +47,22 @@ export function InspectorPopover(props: InspectorPopoverProps) {
   const [pinLabel, setPinLabel] = useState('')
   const [pinUrl, setPinUrl] = useState('')
   const [pinErr, setPinErr] = useState('')
+  const [draftScale, setDraftScale] = useState<number | null>(null)
+  const [draftBright, setDraftBright] = useState<number | null>(null)
+  const [draftAlt, setDraftAlt] = useState<number | null>(null)
+  const [draftRadius, setDraftRadius] = useState<number | null>(null)
+
+  useEffect(() => {
+    setResName('')
+    setResJob('')
+    setPinLabel('')
+    setPinUrl('')
+    setPinErr('')
+    setDraftScale(null)
+    setDraftBright(null)
+    setDraftAlt(null)
+    setDraftRadius(null)
+  }, [selection?.table, selection?.id, guestLantern?.id])
 
   const lightOptions = COLOR_PALETTE.map((c) => ({ id: c.id, hex: c.hex, name: t(`color.${c.id}` as TKey) }))
 
@@ -105,7 +125,11 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   maxLength={40}
                   onBlur={(e) => {
                     const v = e.target.value.trim()
-                    if (v && v !== b.name) props.onRenameBuilding(b.id, v)
+                    if (!v) {
+                      e.target.value = b.name
+                      return
+                    }
+                    if (v !== b.name) props.onRenameBuilding(b.id, v)
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -208,9 +232,13 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   <div className="stack-sm">
                     {pins.map((p) => (
                       <div key={p.id} className="row-between" style={{ fontSize: 'var(--fs-sm)' }}>
-                        <a href={p.url} target="_blank" rel="noopener noreferrer" className="row" style={{ gap: '0.3rem', color: 'var(--sky)' }}>
-                          <ExternalLink size={12} aria-hidden="true" /> {p.label}
-                        </a>
+                        {isSafeHttpsUrl(p.url) ? (
+                          <a href={p.url.trim()} target="_blank" rel="noopener noreferrer" className="row" style={{ gap: '0.3rem', color: 'var(--sky)' }}>
+                            <ExternalLink size={12} aria-hidden="true" /> {p.label}
+                          </a>
+                        ) : (
+                          <span className="muted">{p.label}</span>
+                        )}
                         {props.onDeleteBuildingPin ? (
                           <button type="button" className="btn btn--sm btn--ghost" onClick={() => props.onDeleteBuildingPin?.(p.id)}>
                             <Trash2 size={12} aria-hidden="true" />
@@ -227,7 +255,7 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                     const cleanLabel = pinLabel.trim()
                     const cleanUrl = pinUrl.trim()
                     if (!cleanLabel || !cleanUrl) return
-                    if (!/^https:\/\/[^\s]+$/i.test(cleanUrl)) {
+                    if (!isSafeHttpsUrl(cleanUrl)) {
                       setPinErr(lang === 'th' ? 'กรุณาใช้ลิงก์ที่ขึ้นต้นด้วย https://' : 'Links must start with https://')
                       return
                     }
@@ -272,10 +300,10 @@ export function InspectorPopover(props: InspectorPopoverProps) {
               <Link2 size={13} aria-hidden="true" style={{ verticalAlign: '-0.12rem' }} />{' '}
               {lang === 'th' ? 'ลิงก์ที่ปักไว้บนอาคารนี้' : 'Pinned links on this building'}
             </span>
-            {pins.map((p) => (
+            {pins.filter((p) => isSafeHttpsUrl(p.url)).map((p) => (
               <a
                 key={p.id}
-                href={p.url}
+                href={p.url.trim()}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn--block"
@@ -312,7 +340,7 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                 <RotateCw size={15} aria-hidden="true" /> {t('insp.rotate')}
               </button>
             </div>
-            <Field label={t('insp.size', { n: d.scale.toFixed(1) })}>
+            <Field label={t('insp.size', { n: (draftScale ?? d.scale).toFixed(1) })}>
               {(id) => (
                 <input
                   id={id}
@@ -321,8 +349,18 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   min={0.5}
                   max={2.2}
                   step={0.1}
-                  value={d.scale}
-                  onChange={(e) => props.onChangeDecorationScale(d.id, Number(e.target.value))}
+                  value={draftScale ?? d.scale}
+                  onChange={(e) => setDraftScale(Number(e.target.value))}
+                  onPointerUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftScale(null)
+                    if (v !== d.scale) props.onChangeDecorationScale(d.id, v)
+                  }}
+                  onKeyUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftScale(null)
+                    if (v !== d.scale) props.onChangeDecorationScale(d.id, v)
+                  }}
                 />
               )}
             </Field>
@@ -356,7 +394,7 @@ export function InspectorPopover(props: InspectorPopoverProps) {
               value={l.color}
               onChange={(c) => props.onUpdateLantern(l.id, { color: c })}
             />
-            <Field label={t('insp.brightness', { n: Math.round(l.brightness * 100) })}>
+            <Field label={t('insp.brightness', { n: Math.round((draftBright ?? l.brightness) * 100) })}>
               {(id) => (
                 <input
                   id={id}
@@ -365,8 +403,18 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   min={0.1}
                   max={1.0}
                   step={0.05}
-                  value={l.brightness}
-                  onChange={(e) => props.onUpdateLantern(l.id, { brightness: Number(e.target.value) })}
+                  value={draftBright ?? l.brightness}
+                  onChange={(e) => setDraftBright(Number(e.target.value))}
+                  onPointerUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftBright(null)
+                    if (v !== l.brightness) props.onUpdateLantern(l.id, { brightness: v })
+                  }}
+                  onKeyUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftBright(null)
+                    if (v !== l.brightness) props.onUpdateLantern(l.id, { brightness: v })
+                  }}
                 />
               )}
             </Field>
@@ -407,7 +455,11 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   maxLength={40}
                   onBlur={(e) => {
                     const v = e.target.value.trim()
-                    if (v && v !== isl.name) props.onUpdateIsland(isl.id, { name: v })
+                    if (!v) {
+                      e.target.value = isl.name
+                      return
+                    }
+                    if (v !== isl.name) props.onUpdateIsland(isl.id, { name: v })
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -415,7 +467,7 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                 />
               )}
             </Field>
-            <Field label={t('insp.altitude', { n: isl.altitude })}>
+            <Field label={t('insp.altitude', { n: draftAlt ?? isl.altitude })}>
               {(id) => (
                 <input
                   id={id}
@@ -424,12 +476,22 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   min={1150}
                   max={1260}
                   step={2}
-                  value={isl.altitude}
-                  onChange={(e) => props.onUpdateIsland(isl.id, { altitude: Number(e.target.value) })}
+                  value={draftAlt ?? isl.altitude}
+                  onChange={(e) => setDraftAlt(Number(e.target.value))}
+                  onPointerUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftAlt(null)
+                    if (v !== isl.altitude) props.onUpdateIsland(isl.id, { altitude: v })
+                  }}
+                  onKeyUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftAlt(null)
+                    if (v !== isl.altitude) props.onUpdateIsland(isl.id, { altitude: v })
+                  }}
                 />
               )}
             </Field>
-            <Field label={t('insp.radius', { n: isl.radius.toFixed(1) })}>
+            <Field label={t('insp.radius', { n: (draftRadius ?? isl.radius).toFixed(1) })}>
               {(id) => (
                 <input
                   id={id}
@@ -438,8 +500,18 @@ export function InspectorPopover(props: InspectorPopoverProps) {
                   min={3.0}
                   max={11.0}
                   step={0.4}
-                  value={isl.radius}
-                  onChange={(e) => props.onUpdateIsland(isl.id, { radius: Number(e.target.value) })}
+                  value={draftRadius ?? isl.radius}
+                  onChange={(e) => setDraftRadius(Number(e.target.value))}
+                  onPointerUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftRadius(null)
+                    if (v !== isl.radius) props.onUpdateIsland(isl.id, { radius: v })
+                  }}
+                  onKeyUp={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value)
+                    setDraftRadius(null)
+                    if (v !== isl.radius) props.onUpdateIsland(isl.id, { radius: v })
+                  }}
                 />
               )}
             </Field>

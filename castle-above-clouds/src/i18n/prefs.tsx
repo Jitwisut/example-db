@@ -29,9 +29,15 @@ const DICTS: Record<Lang, Record<TKey, string>> = { th, en }
 const TEXT_SCALE_PCT: Record<TextScale, string> = { md: '100%', lg: '112.5%', xl: '125%' }
 
 export function translate(lang: Lang, key: TKey, vars?: Record<string, string | number>): string {
-  const raw = DICTS[lang][key] ?? th[key] ?? key
+  const dict = DICTS[lang]
+  const raw =
+    (dict && Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined) ??
+    (Object.prototype.hasOwnProperty.call(th, key) ? th[key] : undefined) ??
+    String(key)
   if (!vars) return raw
-  return raw.replace(/\{(\w+)\}/g, (_, name: string) => (name in vars ? String(vars[name]) : `{${name}}`))
+  return raw.replace(/\{(\w+)\}/g, (_, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : `{${name}}`,
+  )
 }
 
 function readStored(): StoredPrefs {

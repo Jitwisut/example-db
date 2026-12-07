@@ -114,7 +114,7 @@ const WEATHER_PATTERNS: Array<{ preset: WeatherPreset; label: string; lockedKey?
 
 const COLOR_PATTERNS: Array<{ id: string; roofId?: string; lockedRoofKey?: string; regex: RegExp }> = [
   { id: 'cyan', roofId: 'aurora_roof', lockedRoofKey: 'roof:aurora_roof', regex: /สีออโรร่า|ออโรร่าปริซึม|\baurora[_\s]?roof\b/i },
-  { id: 'cyan', roofId: 'crystal', lockedRoofKey: 'roof:crystal', regex: /สีคริสตัล|หลังคาคริสตัล|\bcrystal\b/i },
+  { id: 'cyan', roofId: 'crystal', lockedRoofKey: 'roof:crystal', regex: /สีคริสตัล|หลังคาคริสตัล|\bcrystal(?!\s*clusters?)\b/i },
   { id: 'purple', roofId: 'purple', regex: /สีม่วง|ม่วง|\bpurple\b|\bviolet\b|\bamethyst\b/i },
   { id: 'gold', roofId: 'gold', regex: /สีทอง|ทองคำ|ทอง|\bgold\b|\bgolden\b/i },
   { id: 'pink', roofId: 'pink', regex: /สีชมพู|ชมพู|\bpink\b|\bmagenta\b/i },
@@ -149,15 +149,20 @@ const THAI_NUMBER_WORDS: Record<string, number> = {
   แปด: 8,
   เก้า: 9,
   สิบ: 10,
-  one: 1,
-  two: 2,
-  three: 3,
-  four: 4,
-  five: 5,
-  six: 6,
-  seven: 7,
-  eight: 8,
 }
+
+const EN_NUMBER_WORDS: Array<[RegExp, number]> = [
+  [/\bone\b/i, 1],
+  [/\btwo\b/i, 2],
+  [/\bthree\b/i, 3],
+  [/\bfour\b/i, 4],
+  [/\bfive\b/i, 5],
+  [/\bsix\b/i, 6],
+  [/\bseven\b/i, 7],
+  [/\beight\b/i, 8],
+  [/\bnine\b/i, 9],
+  [/\bten\b/i, 10],
+]
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100
@@ -171,6 +176,9 @@ function extractCount(clause: string, fallback = 1, maxCount = 12): number {
   const lower = clause.toLowerCase()
   for (const [word, val] of Object.entries(THAI_NUMBER_WORDS)) {
     if (lower.includes(word)) return Math.max(1, Math.min(maxCount, val))
+  }
+  for (const [re, val] of EN_NUMBER_WORDS) {
+    if (re.test(clause)) return Math.max(1, Math.min(maxCount, val))
   }
   if (/ล้อมรอบ|รอบเกาะ|รอบปราสาท|\bring\b|\bcircle\b|\baround\b|\bcorners?\b/i.test(clause)) {
     return 4
@@ -288,8 +296,8 @@ export function compileLocalSpell(
     }
   }
 
-  const islandId = mainIsland.id
-  const radius = Number(mainIsland.radius) || 6.2
+  const islandId = Number.isInteger(Number(mainIsland.id)) ? Number(mainIsland.id) : 1
+  const radius = Number.isFinite(Number(mainIsland.radius)) && Number(mainIsland.radius) > 0 ? Number(mainIsland.radius) : 6.2
   const clauses = prompt
     .split(/(?:\s*(?:และ|พร้อมกับ|พร้อม|แล้วก็|,|\+|\band\b|\bthen\b)\s*)/i)
     .map((c) => c.trim())
@@ -303,7 +311,6 @@ export function compileLocalSpell(
   for (const clause of clauses) {
     let matchedClause = false
     const color = extractColor(clause, unlockedItems)
-    if (color?.warning) warnings.push(color.warning)
 
     // 1) Weather switch intent
     const isWeatherIntent =
@@ -342,6 +349,7 @@ export function compileLocalSpell(
 
     // 3) Mass update roof colors
     if (/เปลี่ยน|ทาสี|ปรับ|\bpaint\b|\brecolor\b|\bchange\b|\bturn\b/i.test(clause) && /หลังคา|\broof/i.test(clause)) {
+      if (color?.warning) warnings.push(color.warning)
       const targetRoof = color?.roof ?? 'gold'
       const specificBuilding = BUILDING_SPECS.find((b) => b.patterns.some((p) => p.test(clause)))
       if (specificBuilding) {
@@ -401,7 +409,8 @@ export function compileLocalSpell(
         for (let i = 0; i < count; i++) {
           const [rName, role] = RESIDENT_NAMES[(snapshot.residents.length + i) % RESIDENT_NAMES.length]
           const age = 22 + ((i * 7) % 35)
-          const bId = snapshot.buildings[i % snapshot.buildings.length].id
+          const rawBId = Number(snapshot.buildings[i % snapshot.buildings.length].id)
+          const bId = Number.isInteger(rawBId) ? rawBId : 1
           sqlParts.push(
             `INSERT INTO residents (building_id, name, occupation, age) VALUES (${bId}, ${sqlLiteral(rName)}, ${sqlLiteral(role)}, ${age});`,
           )
@@ -421,6 +430,7 @@ export function compileLocalSpell(
         : /มุม|\bcorners?\b/i.test(clause)
           ? 'corners'
           : 'ring'
+      if (color?.warning) warnings.push(color.warning)
       const roof = color?.roof ?? bSpec.defaultRoof
       const pts = computePositions(count, radius, pattern, seedOffset)
       seedOffset += 0.55
@@ -492,7 +502,7 @@ export function compileLocalSpell(
   }
 
   const fullSql = sqlParts.join('\n')
-  const safety = validateSafeWorldSql(fullSql)
+  const safety = validateSafeWorldSql(fullSql, 25, { unlockedItems })
   if (!safety.ok) {
     return {
       ok: false,
@@ -516,12 +526,26 @@ export function compileLocalSpell(
   }
 }
 
+function isSafeEndpointUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    if (u.protocol === 'https:') return true
+    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return true
+    return false
+  } catch {
+    return false
+  }
+}
+
 function getRemoteWandUrl(): string | null {
-  const custom = import.meta.env.VITE_MAGIC_WAND_URL?.trim()
-  if (custom) return custom
   const enableGemini = String(import.meta.env.VITE_ENABLE_GEMINI_WAND ?? '').toLowerCase() === 'true'
+  if (!enableGemini) return null
+  const custom = import.meta.env.VITE_MAGIC_WAND_URL?.trim()
+  if (custom) {
+    return isSafeEndpointUrl(custom) ? custom : null
+  }
   const supaUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
-  if (enableGemini && supaUrl) {
+  if (supaUrl && isSafeEndpointUrl(supaUrl)) {
     return `${supaUrl.replace(/\/+$/, '')}/functions/v1/magic-wand`
   }
   return null
@@ -533,9 +557,10 @@ export function isGeminiWandConfigured(): boolean {
 
 /**
  * Hybrid 2-Tier Magic Wand:
- * - If Gemini Edge Function proxy is configured and the player has a valid user
+ * - If Gemini Edge Function proxy is enabled (`VITE_ENABLE_GEMINI_WAND=true`) and the player has a valid user
  *   access token, try Tier 2 first (with 6s timeout & strict client SQL + unlock safety check).
- * - Otherwise (or on network/edge/quota fallback), run Tier 1 Local Smart Thai/EN Spell Engine immediately.
+ * - Quota/rate-limit (429) responses surface a clear warning alongside local fallback or error if local cannot handle it.
+ * - Otherwise (or on network/edge fallback), run Tier 1 Local Smart Thai/EN Spell Engine immediately.
  */
 export async function castMagicWand(
   prompt: string,
@@ -545,6 +570,8 @@ export async function castMagicWand(
 ): Promise<MagicSpellResult> {
   const remoteUrl = getRemoteWandUrl()
   const accessToken = opts?.accessToken?.trim()
+  let remoteNotice: string | undefined
+
   if (remoteUrl && accessToken && typeof fetch === 'function') {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
@@ -595,7 +622,20 @@ export async function castMagicWand(
               statementsCount: check.statements.length,
             }
           }
+          remoteNotice = check.error
         }
+      } else if (res.status === 429) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string }
+        if (errData.error === 'ai_credits_exhausted') {
+          remoteNotice = 'เครดิต Gemini AI หมดแล้ว (สลับใช้ Local Spell Engine แทน — เติมเครดิตได้ที่ร้านค้า)'
+        } else if (errData.error === 'rate_limited_day') {
+          remoteNotice = 'ใช้โควตา Gemini AI รายวันครบแล้ว (สลับใช้ Local Spell Engine แทน)'
+        } else {
+          remoteNotice = 'ส่งคำสั่ง AI เร็วเกินไป โปรดรอสักครู่ (สลับใช้ Local Spell Engine แทน)'
+        }
+      } else if (res.status === 422) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string }
+        if (errData.error) remoteNotice = errData.error
       }
     } catch {
       clearTimeout(timer)
@@ -603,5 +643,18 @@ export async function castMagicWand(
     }
   }
 
-  return compileLocalSpell(prompt, snapshot, unlockedItems)
+  const localRes = compileLocalSpell(prompt, snapshot, unlockedItems)
+  if (remoteNotice) {
+    if (localRes.ok) {
+      return {
+        ...localRes,
+        warning: localRes.warning ? `${remoteNotice} · ${localRes.warning}` : remoteNotice,
+      }
+    }
+    return {
+      ...localRes,
+      error: remoteNotice,
+    }
+  }
+  return localRes
 }

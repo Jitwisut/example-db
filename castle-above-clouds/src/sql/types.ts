@@ -200,6 +200,9 @@ export interface Profile {
   max_world_slots?: number
   first_topup_claimed?: boolean
   creator_credits?: number
+  creator_stardust_earned?: number
+  gem_debt?: number
+  account_frozen?: boolean
   unlocked_items: string[]
   badges: string[]
   is_admin: boolean

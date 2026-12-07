@@ -20,4 +20,13 @@ describe('Color parser (Thai, English, Hex, Fallback)', () => {
     expect(roofHex('น้ำเงิน')).toBe('#345d96')
     expect(roofHex('#ffffff')).toMatch(/^#[0-9a-f]{6}$/)
   })
+
+  it('does not leak Object.prototype properties for keys like constructor or toString', () => {
+    expect(lightColor('constructor')).toEqual({ ok: false, hex: LIGHT_COLORS.warm })
+    expect(lightColor('toString')).toEqual({ ok: false, hex: LIGHT_COLORS.warm })
+    expect(lightColor('__proto__')).toEqual({ ok: false, hex: LIGHT_COLORS.warm })
+    expect(typeof roofHex('constructor')).toBe('string')
+    expect(roofHex('constructor')).toMatch(/^#[0-9a-f]{6}$/)
+    expect(roofHex('toString')).toMatch(/^#[0-9a-f]{6}$/)
+  })
 })

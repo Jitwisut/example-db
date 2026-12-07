@@ -46,7 +46,9 @@ export function LivingTriggersDrawer({
   const [actionId, setActionId] = useState<VisualActionId>('lantern_color_bright')
   const [color, setColor] = useState('gold')
   const [targetWeather, setTargetWeather] = useState<WeatherPreset>('aurora')
-  const [cooldownSec, setCooldownSec] = useState(5)
+  const [cooldownText, setCooldownText] = useState('5')
+  const parsedCooldown = Number(cooldownText)
+  const cooldownSec = Number.isFinite(parsedCooldown) ? Math.max(3, Math.min(300, Math.round(parsedCooldown))) : 5
   const [customSql, setCustomSql] = useState("UPDATE lanterns SET active = 1, brightness = 1.0, color = 'cyan';")
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -198,7 +200,7 @@ export function LivingTriggersDrawer({
                       if (p) {
                         if (p.defaultColor) setColor(p.defaultColor)
                         if (p.defaultWeather) setTargetWeather(p.defaultWeather)
-                        setCooldownSec(p.defaultCooldown)
+                        setCooldownText(String(p.defaultCooldown))
                       }
                     }}
                   >
@@ -272,9 +274,10 @@ export function LivingTriggersDrawer({
                   type="number"
                   min={3}
                   max={300}
-                  value={cooldownSec}
+                  value={cooldownText}
                   style={{ width: '6rem' }}
-                  onChange={(e) => setCooldownSec(Number(e.target.value) || 5)}
+                  onChange={(e) => setCooldownText(e.target.value)}
+                  onBlur={() => setCooldownText(String(cooldownSec))}
                 />
               )}
             </Field>

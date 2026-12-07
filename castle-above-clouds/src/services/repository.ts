@@ -149,13 +149,14 @@ export interface CloudRepository {
   submitChallengeEntry(challengeId: string, worldId: string): Promise<{ entry: ChallengeEntry; stardustAwarded: number }>
   getNextDuelMatchup(challengeId: string, recentPairKeys?: string[]): Promise<DuelMatchup | null>
   castDuelVote(challengeId: string, winnerEntryId: string, loserEntryId: string): Promise<DuelVoteResult>
-  unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }>
+  unlockCosmetic(itemKey: string): Promise<{ stardust: number; gems?: number; unlocked_items: string[] }>
 
   // Admin
   createChallenge(input: CreateChallengeInput): Promise<Challenge>
   updateChallengeStatus(challengeId: string, status: ChallengeStatus): Promise<Challenge>
   finalizeChallenge(challengeId: string): Promise<{ challenge: Challenge; top3: ChallengeEntry[] }>
   toggleWorldVisibility(worldId: string, isPublic: boolean): Promise<PublishedWorld>
+  listAllWorldsForAdmin?(): Promise<PublishedWorld[]>
   toggleDevAdmin?(): Promise<AuthSession | null>
 
   // Phase 3: Sky Bridges, Sky Guilds & Sky Blitz Rewards
@@ -194,7 +195,10 @@ export interface CloudRepository {
   // Creator Blueprint Marketplace & Server-Authoritative Blitz (Phase 4)
   listBlueprints(): Promise<BlueprintItem[]>
   publishBlueprint(input: PublishBlueprintInput): Promise<BlueprintItem>
-  purchaseBlueprint(blueprintId: string): Promise<{ blueprint: BlueprintItem; gems: number }>
+  purchaseBlueprint(blueprintId: string, expectedPriceGems?: number): Promise<{ blueprint: BlueprintItem; gems: number }>
   createServerBlitzMatch?(roomCode: string, themeId: string, durationSec: number): Promise<ServerBlitzMatch | null>
+  joinServerBlitzMatch?(roomCode: string): Promise<ServerBlitzMatch | null>
+  advanceServerBlitzPhase?(matchId: string, phase: 'building' | 'touring'): Promise<void>
+  finalizeServerBlitzMatch?(matchId: string): Promise<void>
   submitServerBlitzVote?(matchId: string, targetUserId: string, stars: number): Promise<void>
 }

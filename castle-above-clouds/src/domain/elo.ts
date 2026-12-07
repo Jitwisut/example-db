@@ -8,18 +8,22 @@ export interface EloUpdate {
 
 /** Standard chess-style Elo rating update (K = 32, minimum +4 delta so votes always feel impactful) */
 export function computeEloUpdate(winnerElo: number, loserElo: number, k = 32): EloUpdate {
-  const expectedWin = 1 / (1 + Math.pow(10, (loserElo - winnerElo) / 400))
-  const delta = Math.max(4, Math.round(k * (1 - expectedWin)))
+  const wElo = Number.isFinite(winnerElo) ? winnerElo : 1200
+  const lElo = Number.isFinite(loserElo) ? loserElo : 1200
+  const safeK = Number.isFinite(k) && k > 0 ? k : 32
+  const expectedWin = 1 / (1 + Math.pow(10, (lElo - wElo) / 400))
+  const delta = Math.max(4, Math.round(safeK * (1 - expectedWin)))
   return {
-    winnerAfter: winnerElo + delta,
-    loserAfter: Math.max(800, loserElo - delta),
+    winnerAfter: Math.round(wElo + delta),
+    loserAfter: Math.max(800, Math.round(lElo - delta)),
     delta,
   }
 }
 
 /** Map Elo rating directly to physical floating sky altitude (meters) */
 export function eloToSkyAltitude(elo: number): number {
-  return Math.max(1160, Math.min(1380, Math.round(1180 + (elo - 1100) * 0.45)))
+  const safeElo = Number.isFinite(elo) ? elo : 1200
+  return Math.max(1160, Math.min(1380, Math.round(1180 + (safeElo - 1100) * 0.45)))
 }
 
 /**
@@ -28,16 +32,17 @@ export function eloToSkyAltitude(elo: number): number {
  * - Ranks 11..30 spread below along a golden-angle spiral descending into the cloud sea
  */
 export function layoutSharedSky(worlds: PublishedWorld[], maxNodes = 30): SkyNode[] {
+  const numOr = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
   const sorted = [...worlds]
-    .sort((a, b) => (b.elo_rating ?? 1200) - (a.elo_rating ?? 1200) || b.visit_count - a.visit_count)
-    .slice(0, maxNodes)
+    .sort((a, b) => numOr(b.elo_rating, 1200) - numOr(a.elo_rating, 1200) || numOr(b.visit_count, 0) - numOr(a.visit_count, 0))
+    .slice(0, Math.max(0, Math.floor(Number.isFinite(maxNodes) ? maxNodes : 30)))
 
   const goldenAngle = 2.39996323
   const nodes: SkyNode[] = []
 
   sorted.forEach((world, idx) => {
     const rank = idx + 1
-    const elo = world.elo_rating ?? 1200
+    const elo = numOr(world.elo_rating, 1200)
     const skyAltitude = eloToSkyAltitude(elo)
 
     if (rank <= 10) {

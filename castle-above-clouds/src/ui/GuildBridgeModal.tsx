@@ -71,6 +71,7 @@ export function GuildBridgeModal({
   const canAct = Boolean(session) && myWorlds.length > 0
 
   const wrap = async (fn: () => Promise<void>) => {
+    if (busy) return
     setErr(null)
     setBusy(true)
     try {
@@ -206,16 +207,23 @@ export function GuildBridgeModal({
                     >
                       <Compass size={14} aria-hidden="true" /> {t('bridge.focus')}
                     </button>
-                    {b.status === 'pending' && session ? (
-                      <>
-                        <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, true))}>
-                          <Check size={14} aria-hidden="true" /> {t('bridge.accept')}
-                        </button>
-                        <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, false))}>
-                          {t('bridge.decline')}
-                        </button>
-                      </>
-                    ) : null}
+                    {(() => {
+                      const targetNode = skyNodes.find((n) => n.world.id === b.to_world_id)
+                      const isTargetOwner = Boolean(session && myWorldIds.has(b.to_world_id) && b.requester_id !== session.userId)
+                      const isLocalNpcTarget = Boolean(
+                        session && targetNode?.world.owner_id.startsWith('seed_user_') && b.requester_id === session.userId,
+                      )
+                      return b.status === 'pending' && (isTargetOwner || isLocalNpcTarget) ? (
+                        <>
+                          <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, true))}>
+                            <Check size={14} aria-hidden="true" /> {t('bridge.accept')}
+                          </button>
+                          <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void wrap(() => onRespondBridge(b.id, false))}>
+                            {t('bridge.decline')}
+                          </button>
+                        </>
+                      ) : null
+                    })()}
                     {session &&
                     (b.requester_id === session.userId || myWorldIds.has(b.from_world_id) || myWorldIds.has(b.to_world_id)) ? (
                       <ConfirmButton
@@ -241,8 +249,9 @@ export function GuildBridgeModal({
               className="box stack"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (busy || guildName.trim().length < 2 || !effectiveGuildWorldId) return
                 void wrap(async () => {
-                  await onCreateGuild({ name: guildName, emblem: guildEmblem, crestColor: guildColor, worldId: effectiveGuildWorldId })
+                  await onCreateGuild({ name: guildName.trim(), emblem: guildEmblem, crestColor: guildColor, worldId: effectiveGuildWorldId })
                   setGuildName('')
                 })
               }}

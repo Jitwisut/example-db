@@ -29,8 +29,9 @@ export function SeasonPassModal({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
 
-  const maxXp = season.tiers[season.tiers.length - 1]?.xpRequired ?? 1000
-  const pct = Math.min(100, Math.round((progress.xp / maxXp) * 100))
+  const rawMaxXp = season.tiers[season.tiers.length - 1]?.xpRequired ?? 1000
+  const maxXp = Number.isFinite(rawMaxXp) && rawMaxXp > 0 ? rawMaxXp : 1000
+  const pct = Math.max(0, Math.min(100, Math.round((progress.xp / maxXp) * 100)))
   const gems = session?.profile.gems ?? 0
 
   return (
@@ -58,15 +59,15 @@ export function SeasonPassModal({
           <button
             type="button"
             className="btn btn--primary"
-            disabled={busy === 'unlock'}
+            disabled={busy !== null}
             onClick={async () => {
+              if (busy !== null) return
               if (!session) {
                 onClose()
                 onOpenAuth()
                 return
               }
               if (gems < season.pass_cost_gems) {
-                onClose()
                 onOpenTopUp()
                 return
               }
@@ -115,8 +116,9 @@ export function SeasonPassModal({
                     <button
                       type="button"
                       className="btn btn--sm"
-                      disabled={!session || !reached || busy === `free-${tier.level}`}
+                      disabled={!session || !reached || busy !== null}
                       onClick={async () => {
+                        if (busy !== null) return
                         setBusy(`free-${tier.level}`)
                         setError('')
                         try {
@@ -146,8 +148,9 @@ export function SeasonPassModal({
                     <button
                       type="button"
                       className={`btn btn--sm ${progress.has_premium && reached ? 'btn--primary' : ''}`}
-                      disabled={!session || !reached || !progress.has_premium || busy === `prem-${tier.level}`}
+                      disabled={!session || !reached || !progress.has_premium || busy !== null}
                       onClick={async () => {
+                        if (busy !== null) return
                         setBusy(`prem-${tier.level}`)
                         setError('')
                         try {

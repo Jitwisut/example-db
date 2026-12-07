@@ -4,6 +4,7 @@ import { buildDecorationMesh } from './builders/decorations'
 import { makeLanternMesh } from './builders/lanterns'
 import type { CatalogItem } from './catalog'
 import { lightColor } from './colors'
+import { disposeObject3D } from './dispose'
 import { type MaterialBundle, createMaterials } from './materials'
 import { type TextureBundle, createTextures } from './textures'
 
@@ -23,7 +24,30 @@ interface ThumbRuntime {
 
 const CACHE = new Map<string, string>()
 let runtime: ThumbRuntime | null = null
+let idleTimer: ReturnType<typeof setTimeout> | null = null
 let webglUnavailable = false
+
+export function disposeCatalogThumbnailRuntime(): void {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+  if (!runtime) return
+  const rt = runtime
+  runtime = null
+  rt.stage.clear()
+  rt.mats.dispose()
+  rt.TEX.dispose()
+  rt.renderer.dispose()
+}
+
+function scheduleIdleRelease(): void {
+  if (idleTimer !== null) clearTimeout(idleTimer)
+  idleTimer = setTimeout(() => {
+    idleTimer = null
+    disposeCatalogThumbnailRuntime()
+  }, 4000)
+}
 
 function ensureRuntime(): ThumbRuntime | null {
   if (runtime) return runtime
@@ -84,15 +108,6 @@ export function getCachedCatalogThumbnail(item: Pick<CatalogItem, 'category' | '
   return CACHE.get(getCatalogThumbKey(item, colorOverride)) ?? null
 }
 
-function disposeObjectTree(root: THREE.Object3D) {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (mesh.geometry && typeof mesh.geometry.dispose === 'function') {
-      mesh.geometry.dispose()
-    }
-  })
-}
-
 export function renderCatalogThumbnail(item: CatalogItem, colorOverride?: string): string | null {
   const key = getCatalogThumbKey(item, colorOverride)
   const hit = CACHE.get(key)
@@ -100,11 +115,12 @@ export function renderCatalogThumbnail(item: CatalogItem, colorOverride?: string
 
   const rt = ensureRuntime()
   if (!rt) return null
+  scheduleIdleRelease()
 
   const color = colorOverride || item.defaultColor
   rt.stage.clear()
 
-  let grp: THREE.Group
+  let grp: THREE.Group | undefined
   const extraMats: THREE.Material[] = []
 
   try {
@@ -225,7 +241,16 @@ export function renderCatalogThumbnail(item: CatalogItem, colorOverride?: string
     return null
   } finally {
     rt.stage.clear()
-    for (const m of extraMats) m.dispose()
-    if (typeof grp! !== 'undefined') disposeObjectTree(grp!)
+    if (grp) {
+      disposeObject3D(grp, {
+        sharedMaterials: rt.mats.sharedSet,
+        sharedTextures: rt.TEX.sharedSet,
+        onDisposeMaterial: rt.mats.releaseRoofMaterial,
+      })
+    }
+    for (const m of extraMats) {
+      rt.mats.releaseRoofMaterial(m)
+      m.dispose()
+    }
   }
 }

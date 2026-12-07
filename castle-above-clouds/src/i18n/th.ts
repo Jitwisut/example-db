@@ -671,8 +671,18 @@ export const th = {
   'topup.cancelled': 'ยกเลิกการชำระเงินแล้ว',
   'topup.webhookPending': 'ได้รับคำสั่งชำระเงินแล้ว กำลังรอ Webhook ยืนยันยอด Gems...',
   'err.promoAlreadyRedeemed': 'คุณได้ใช้รหัสโปรโมชันนี้ไปแล้ว',
+  'err.promoRateLimit': 'ลองใส่รหัสโปรโมชันบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่',
+  'err.maxWorldSlots': 'คุณมีสล็อตบันทึกเกาะครบขีดจำกัดสูงสุดแล้ว (20 เกาะ)',
   'err.seasonXpLow': 'Season XP ยังไม่ถึงระดับที่กำหนด ลองไปโหวตดวลหรือแข่ง Sky Blitz เพิ่มนะ',
+  'err.rewardClaimed': 'คุณรับรางวัลระดับนี้ไปแล้ว',
+  'err.premiumPassRequired': 'ต้องเปิด Premium Season Pass ก่อนจึงจะรับรางวัลสายพรีเมียมได้',
   'err.ownBlueprint': 'ไม่สามารถซื้อแบบแปลนเกาะของตัวเองได้',
+  'err.blueprintPurchased': 'คุณซื้อแบบแปลนนี้ไปแล้ว',
+  'err.blueprintPriceChanged': 'ราคาแบบแปลนมีการเปลี่ยนแปลง กรุณารีเฟรชและตรวจสอบราคาก่อนซื้อ',
+  'err.lanternRateLimit': 'ส่งโคมอวยพรเร็วเกินไป กรุณารอสักครู่แล้วลองใหม่',
+  'err.contestFinalised': 'รอบประกวดนี้ประกาศผลไปแล้ว',
+  'err.accountFrozen': 'บัญชีถูกระงับการใช้จ่ายชั่วคราวเนื่องจากมียอดค้างชำระ Gems จากการดึงเงินคืน',
+  'err.accountDeleted': 'บัญชีนี้ถูกลบออกอย่างถาวรแล้ว',
 } as const
 
 export type TKey = keyof typeof th

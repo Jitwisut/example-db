@@ -29,8 +29,10 @@ export interface MaterialBundle {
   stringBulb: THREE.MeshBasicMaterial
   wire: THREE.LineBasicMaterial
   windowMat: THREE.MeshBasicMaterial
+  sharedSet: ReadonlySet<THREE.Material>
   createRoofMaterial: (color: string) => THREE.MeshPhysicalMaterial
   updateRoofMaterial: (mat: THREE.MeshPhysicalMaterial, color: string) => void
+  releaseRoofMaterial: (mat: THREE.Material) => void
   updateDynamicMaterials: (elapsed: number) => void
   setSnowFactor: (amount: number) => void
   dispose: () => void
@@ -120,8 +122,11 @@ export function createMaterials(TEX: TextureBundle): MaterialBundle {
     }
   }
 
+  const sharedSet = new Set<THREE.Material>(Object.values(mat))
+
   return {
     ...mat,
+    sharedSet,
     createRoofMaterial(color: string) {
       const m = new THREE.MeshPhysicalMaterial({
         map: TEX.roof,
@@ -135,6 +140,11 @@ export function createMaterials(TEX: TextureBundle): MaterialBundle {
     },
     updateRoofMaterial(m: THREE.MeshPhysicalMaterial, color: string) {
       applyRoofStyle(m, color)
+    },
+    releaseRoofMaterial(m: THREE.Material) {
+      if (m instanceof THREE.MeshPhysicalMaterial) {
+        auroraRoofMats.delete(m)
+      }
     },
     updateDynamicMaterials(elapsed: number) {
       if (auroraRoofMats.size === 0) return

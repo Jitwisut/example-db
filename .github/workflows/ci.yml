@@ -5,35 +5,53 @@ on:
     branches: [main, 'castle-*']
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
-    name: Typecheck, Unit Tests & Build
+    name: Typecheck, Unit Tests, Audit & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: castle-above-clouds
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: castle-above-clouds/package-lock.json
       - run: npm ci
+      - name: Security audit (prod & dev dependencies)
+        run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
       - name: Verify CAC-023 offline build guard rejects missing Supabase env
         run: |
           if npm run build; then
-            echo "Expected build to fail without Supabase env or VITE_ALLOW_OFFLINE_BUILD=true"
+            echo "Expected build to fail without Supabase env or --mode offline"
             exit 1
           fi
       - name: Verify explicit offline demo build
         run: npm run build:offline
+      - name: Verify online production build with Supabase config
+        env:
+          VITE_SUPABASE_URL: https://ci-placeholder.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
 
   database-security:
     name: Postgres 16 Security & Rollback Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -48,6 +66,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install psql client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Run full migration & security regression tests

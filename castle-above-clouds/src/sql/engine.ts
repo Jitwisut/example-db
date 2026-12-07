@@ -25,7 +25,24 @@ import type {
   WorldSnapshot,
   WorldTriggerRow,
 } from './types'
-import { VALID_WEATHERS } from './validator'
+import { VALID_WEATHERS, validateSafeWorldSql } from './validator'
+
+function randomSavepointName(): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+  return `cac_guard_${rand}`
+}
+
+function safeCommentText(raw: string): string {
+  return String(raw ?? '').replace(/[\r\n]+/g, ' ').trim()
+}
+
+function sqlNum(val: unknown, fallback: number): string {
+  const n = Number(val)
+  return Number.isFinite(n) ? String(n) : String(fallback)
+}
 
 const WRITE_SQL =
   /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:with\b[\s\S]*?\)\s*)?(?:insert|update|delete|replace)\b/i
@@ -141,12 +158,13 @@ export function runGuardedStatements(
   }
 
   const wasInTx = inTransaction(db)
+  const savepoint = wasInTx ? randomSavepointName() : ''
   const beforeBytes = wasInTx ? null : db.export()
   const beforeSnap = wasInTx ? readSnapshot(db) : null
   const beforeLog = wasInTx ? readActionLog(db) : null
   if (wasInTx) {
     try {
-      db.exec('SAVEPOINT cac_unlock_guard;')
+      db.exec(`SAVEPOINT ${savepoint};`)
     } catch {
       // ignore if savepoint cannot be established
     }
@@ -162,7 +180,7 @@ export function runGuardedStatements(
       restored.run('PRAGMA foreign_keys = ON;')
     } else {
       try {
-        db.exec('ROLLBACK TO SAVEPOINT cac_unlock_guard; RELEASE SAVEPOINT cac_unlock_guard;')
+        db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint};`)
       } catch {
         if (beforeSnap && beforeLog) {
           db.close()
@@ -184,7 +202,7 @@ export function runGuardedStatements(
 
   if (wasInTx && inTransaction(db)) {
     try {
-      db.exec('RELEASE SAVEPOINT cac_unlock_guard;')
+      db.exec(`RELEASE SAVEPOINT ${savepoint};`)
     } catch {
       // user SQL may have already committed or rolled back
     }
@@ -317,27 +335,27 @@ export function createDbFromSnapshot(
 
   db.run('BEGIN')
   try {
-    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['title', snapshot.meta.title])
-    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['weather', snapshot.meta.weather])
-    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['template', snapshot.meta.template])
+    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['title', snapshot.meta?.title ?? 'Untitled Sky Castle'])
+    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['weather', snapshot.meta?.weather ?? 'moonlit'])
+    exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['template', snapshot.meta?.template ?? 'starter_keep'])
     exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', [
       'description',
-      snapshot.meta.description ?? '',
+      snapshot.meta?.description ?? '',
     ])
-    if (snapshot.meta.biome) {
+    if (snapshot.meta?.biome) {
       exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['biome', snapshot.meta.biome])
     }
-    if (snapshot.meta.attribution) {
+    if (snapshot.meta?.attribution) {
       exec('INSERT OR REPLACE INTO world_meta (key, value) VALUES (?, ?)', ['attribution', snapshot.meta.attribution])
     }
 
-    for (const isl of snapshot.islands) {
+    for (const isl of snapshot.islands ?? []) {
       exec(
         'INSERT INTO islands (id, name, altitude, district, radius, x, z, seed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         [isl.id, isl.name, isl.altitude, isl.district, isl.radius ?? 5.2, isl.x ?? null, isl.z ?? null, isl.seed ?? 101],
       )
     }
-    for (const b of snapshot.buildings) {
+    for (const b of snapshot.buildings ?? []) {
       exec(
         'INSERT INTO buildings (id, island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
@@ -489,6 +507,11 @@ export function replayActionLog(
     const limit = Math.max(0, Math.min(stepCount, actionLog.length))
     for (let i = 0; i < limit; i++) {
       const entry = actionLog[i]
+      const safe = validateSafeWorldSql(entry?.sql_text ?? '', 25, {
+        allowMetaTables: true,
+        allowQuotedIdentifiers: true,
+      })
+      if (!safe.ok) continue
       try {
         tempDb.run(entry.sql_text)
       } catch {
@@ -505,8 +528,8 @@ export function replayActionLog(
 export function exportSqlScroll(snapshot: WorldSnapshot): string {
   const lines: string[] = [
     `-- Castle Above Clouds · Sky Scroll`,
-    `-- Title: ${snapshot.meta.title}`,
-    `-- Weather: ${snapshot.meta.weather}`,
+    `-- Title: ${safeCommentText(snapshot.meta.title)}`,
+    `-- Weather: ${safeCommentText(snapshot.meta.weather)}`,
     `PRAGMA foreign_keys = ON;`,
     '',
     `INSERT OR REPLACE INTO world_meta (key, value) VALUES`,
@@ -522,46 +545,46 @@ export function exportSqlScroll(snapshot: WorldSnapshot): string {
     if (value) lines.push(`INSERT OR REPLACE INTO world_meta (key, value) VALUES (${sqlLiteral(key)}, ${sqlLiteral(value)});`)
   }
 
-  for (const isl of snapshot.islands) {
+  for (const isl of snapshot.islands ?? []) {
     lines.push(
-      `INSERT INTO islands (id, name, altitude, district, radius, x, z, seed) VALUES (${isl.id}, ${sqlLiteral(isl.name)}, ${isl.altitude}, ${sqlLiteral(isl.district)}, ${isl.radius}, ${sqlLiteral(isl.x)}, ${sqlLiteral(isl.z)}, ${isl.seed});`,
+      `INSERT INTO islands (id, name, altitude, district, radius, x, z, seed) VALUES (${sqlNum(isl.id, 1)}, ${sqlLiteral(isl.name)}, ${sqlNum(isl.altitude, 1200)}, ${sqlLiteral(isl.district)}, ${sqlNum(isl.radius, 5.2)}, ${sqlLiteral(isl.x)}, ${sqlLiteral(isl.z)}, ${sqlNum(isl.seed, 101)});`,
     )
   }
-  if (snapshot.buildings.length) lines.push('')
-  for (const b of snapshot.buildings) {
+  if (snapshot.buildings?.length) lines.push('')
+  for (const b of snapshot.buildings ?? []) {
     lines.push(
-      `INSERT INTO buildings (id, island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (${b.id}, ${b.island_id}, ${sqlLiteral(b.name)}, ${sqlLiteral(b.type)}, ${sqlLiteral(b.roof_color)}, ${b.occupied}, ${sqlLiteral(b.x)}, ${sqlLiteral(b.z)}, ${b.rot_y}, ${b.scale});`,
+      `INSERT INTO buildings (id, island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (${sqlNum(b.id, 1)}, ${sqlNum(b.island_id, 1)}, ${sqlLiteral(b.name)}, ${sqlLiteral(b.type)}, ${sqlLiteral(b.roof_color)}, ${sqlNum(b.occupied, 1)}, ${sqlLiteral(b.x)}, ${sqlLiteral(b.z)}, ${sqlNum(b.rot_y, 0)}, ${sqlNum(b.scale, 1)});`,
     )
   }
-  if (snapshot.decorations.length) lines.push('')
-  for (const d of snapshot.decorations) {
+  if (snapshot.decorations?.length) lines.push('')
+  for (const d of snapshot.decorations ?? []) {
     lines.push(
-      `INSERT INTO decorations (id, island_id, kind, color, x, z, y_offset, rot_y, scale) VALUES (${d.id}, ${d.island_id}, ${sqlLiteral(d.kind)}, ${sqlLiteral(d.color)}, ${sqlLiteral(d.x)}, ${sqlLiteral(d.z)}, ${d.y_offset}, ${d.rot_y}, ${d.scale});`,
+      `INSERT INTO decorations (id, island_id, kind, color, x, z, y_offset, rot_y, scale) VALUES (${sqlNum(d.id, 1)}, ${sqlNum(d.island_id, 1)}, ${sqlLiteral(d.kind)}, ${sqlLiteral(d.color)}, ${sqlLiteral(d.x)}, ${sqlLiteral(d.z)}, ${sqlNum(d.y_offset, 0)}, ${sqlNum(d.rot_y, 0)}, ${sqlNum(d.scale, 1)});`,
     )
   }
-  if (snapshot.residents.length) lines.push('')
-  for (const r of snapshot.residents) {
+  if (snapshot.residents?.length) lines.push('')
+  for (const r of snapshot.residents ?? []) {
     lines.push(
-      `INSERT INTO residents (id, building_id, name, occupation, age) VALUES (${r.id}, ${r.building_id}, ${sqlLiteral(r.name)}, ${sqlLiteral(r.occupation)}, ${r.age});`,
+      `INSERT INTO residents (id, building_id, name, occupation, age) VALUES (${sqlNum(r.id, 1)}, ${sqlNum(r.building_id, 1)}, ${sqlLiteral(r.name)}, ${sqlLiteral(r.occupation)}, ${sqlNum(r.age, 30)});`,
     )
   }
-  if (snapshot.lanterns.length) lines.push('')
-  for (const l of snapshot.lanterns) {
+  if (snapshot.lanterns?.length) lines.push('')
+  for (const l of snapshot.lanterns ?? []) {
     lines.push(
-      `INSERT INTO lanterns (id, building_id, island_id, brightness, active, color, x, z) VALUES (${l.id}, ${sqlLiteral(l.building_id)}, ${sqlLiteral(l.island_id)}, ${l.brightness}, ${l.active}, ${sqlLiteral(l.color)}, ${sqlLiteral(l.x)}, ${sqlLiteral(l.z)});`,
+      `INSERT INTO lanterns (id, building_id, island_id, brightness, active, color, x, z) VALUES (${sqlNum(l.id, 1)}, ${sqlLiteral(l.building_id)}, ${sqlLiteral(l.island_id)}, ${sqlNum(l.brightness, 0.8)}, ${sqlNum(l.active, 1)}, ${sqlLiteral(l.color)}, ${sqlLiteral(l.x)}, ${sqlLiteral(l.z)});`,
     )
   }
-  if (snapshot.routes.length) lines.push('')
-  for (const rt of snapshot.routes) {
+  if (snapshot.routes?.length) lines.push('')
+  for (const rt of snapshot.routes ?? []) {
     lines.push(
-      `INSERT INTO routes (id, from_island_id, to_island_id, route_type) VALUES (${rt.id}, ${rt.from_island_id}, ${rt.to_island_id}, ${sqlLiteral(rt.route_type)});`,
+      `INSERT INTO routes (id, from_island_id, to_island_id, route_type) VALUES (${sqlNum(rt.id, 1)}, ${sqlNum(rt.from_island_id, 1)}, ${sqlNum(rt.to_island_id, 1)}, ${sqlLiteral(rt.route_type)});`,
     )
   }
   if (snapshot.triggers?.length) {
     lines.push('')
     for (const tr of snapshot.triggers) {
       lines.push(
-        `INSERT INTO world_triggers (id, name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (${tr.id}, ${sqlLiteral(tr.name)}, ${sqlLiteral(tr.event_type)}, ${sqlLiteral(tr.condition_json)}, ${sqlLiteral(tr.sql_action)}, ${tr.enabled}, ${tr.cooldown_sec});`,
+        `INSERT INTO world_triggers (id, name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (${sqlNum(tr.id, 1)}, ${sqlLiteral(tr.name)}, ${sqlLiteral(tr.event_type)}, ${sqlLiteral(tr.condition_json)}, ${sqlLiteral(tr.sql_action)}, ${sqlNum(tr.enabled, 1)}, ${sqlNum(tr.cooldown_sec, 5)});`,
       )
     }
   }

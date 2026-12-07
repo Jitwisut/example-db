@@ -10,12 +10,15 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { PrefsProvider } from './i18n/prefs'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <PrefsProvider>
-      <App />
-    </PrefsProvider>
+    <ErrorBoundary>
+      <PrefsProvider>
+        <App />
+      </PrefsProvider>
+    </ErrorBoundary>
   </StrictMode>,
 )

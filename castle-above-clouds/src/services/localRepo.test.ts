@@ -411,4 +411,126 @@ describe('LocalRepository (Auth, Publish, Visit, Guest Lanterns)', () => {
     expect(del.worldsRemoved).toBe(3)
     expect(await repo.getWorldBySlug('slot-one')).toBeNull()
   })
+
+  it('enforces ownership on saveWorld, preserves Season XP accumulation, blocks duplicate duel votes/double-finalize, and validates blueprint price lock', async () => {
+    const repo = new LocalRepository()
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    // 1. Cross-user worldId overwrite must be rejected
+    await repo.signUpWithEmail('owner1@sky.dev', 'secret123', 'owner_one', 'Owner One')
+    const wOwner1 = await repo.saveWorld({
+      slug: 'owner-one-keep',
+      title: 'Owner One Keep',
+      snapshot: snap,
+      actionLog: [],
+      isPublic: true,
+    })
+
+    await repo.signUpWithEmail('owner2@sky.dev', 'secret123', 'owner_two', 'Owner Two')
+    await expect(
+      repo.saveWorld({
+        worldId: wOwner1.id,
+        slug: 'owner-one-keep',
+        title: 'Stolen Keep',
+        snapshot: snap,
+        actionLog: [],
+        isPublic: true,
+      }),
+    ).rejects.toThrow(/owner/i)
+
+    // 2. Blueprint price mismatch (front-running protection) must be rejected
+    await repo.createTopUpCheckout('gems_royal_199')
+    const bp = await repo.publishBlueprint({
+      title: 'Fair Keep',
+      description: 'Locked price test',
+      kind: 'island',
+      priceGems: 30,
+      snapshot: snap,
+    })
+    await repo.signInWithEmail('owner1@sky.dev', 'secret123')
+    await repo.createTopUpCheckout('gems_royal_199')
+    await expect(repo.purchaseBlueprint(bp.id, 10)).rejects.toThrow(/price(?: has)? changed/i)
+    const bought = await repo.purchaseBlueprint(bp.id, 30)
+    expect(bought.blueprint.owned).toBe(true)
+
+    // 3. Season XP starts at 120 for demo profile and MUST accumulate (120 + 25 = 145), never drop to 25
+    await repo.signInWithGoogle()
+    const seasonBefore = await repo.getActiveSeason()
+    const startXp = seasonBefore!.progress.xp
+    expect(startXp).toBeGreaterThanOrEqual(120)
+
+    const active = await repo.getActiveChallenge()
+    const matchup = await repo.getNextDuelMatchup(active!.id)
+    expect(matchup).not.toBeNull()
+    await repo.castDuelVote(active!.id, matchup!.entryA.id, matchup!.entryB.id)
+    const seasonAfter = await repo.getActiveSeason()
+    expect(seasonAfter!.progress.xp).toBe(startXp + 25)
+
+    // 4. Duplicate duel vote on the same pair must be rejected
+    await expect(repo.castDuelVote(active!.id, matchup!.entryA.id, matchup!.entryB.id)).rejects.toThrow(/already judged/i)
+
+    // 5. Double finalizeChallenge must be rejected
+    await repo.finalizeChallenge(active!.id)
+    await expect(repo.finalizeChallenge(active!.id)).rejects.toThrow(/already finalis/i)
+  })
+
+  it('rejects empty-password login to Quick Sign-In account, blocks same-owner slug collisions, skips voted duel pairs, and purges all PDPA keys', async () => {
+    const store = new Map<string, string>()
+    const memStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v)
+      },
+      removeItem: (k: string) => {
+        store.delete(k)
+      },
+    }
+    const repo = new LocalRepository(memStorage)
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    // 1. Empty password must NEVER sign into architect@local.sky
+    await repo.signInWithGoogle()
+    await repo.signOut()
+    await expect(repo.signInWithEmail('architect@local.sky', '')).rejects.toThrow()
+
+    // 2. Same-owner slug collision must be rejected when renaming world B to world A's slug
+    const user = await repo.signUpWithEmail('duo@sky.dev', 'secret123', 'duo_owner', 'Duo Owner')
+    const wA = await repo.saveWorld({ slug: 'alpha-keep', title: 'Alpha', snapshot: snap, actionLog: [], isPublic: true })
+    const wB = await repo.saveWorld({ slug: 'beta-keep', title: 'Beta', snapshot: snap, actionLog: [], isPublic: true })
+    await expect(
+      repo.saveWorld({ worldId: wB.id, slug: wA.slug, title: 'Beta Collision', snapshot: snap, actionLog: [], isPublic: true }),
+    ).rejects.toThrow()
+
+    // 3. Duel matchmaking skips already-judged pairs and returns null once exhausted
+    await repo.createTopUpCheckout('gems_popular_99')
+    await repo.redeemPromoCode('SKYLAUNCH')
+    const active = await repo.getActiveChallenge()
+    const firstPair = await repo.getNextDuelMatchup(active!.id)
+    expect(firstPair).not.toBeNull()
+    await repo.castDuelVote(active!.id, firstPair!.entryA.id, firstPair!.entryB.id)
+    const firstKey = [firstPair!.entryA.id, firstPair!.entryB.id].sort().join('::')
+    for (let i = 0; i < 6; i++) {
+      const next = await repo.getNextDuelMatchup(active!.id)
+      if (!next) break
+      expect([next.entryA.id, next.entryB.id].sort().join('::')).not.toBe(firstKey)
+    }
+
+    // 4. PDPA delete purges orders, ledger, votes, redeems, and blueprintBuys for the deleted user
+    const bps = await repo.listBlueprints()
+    const otherBp = bps.find((b) => b.creator_id !== user.userId)!
+    await repo.purchaseBlueprint(otherBp.id)
+    const del = await repo.deleteMyAccountData()
+    expect(del.deleted).toBe(true)
+    expect(store.get('cac_local_orders_v1') ?? '').not.toContain(user.userId)
+    expect(store.get('cac_local_ledger_v1') ?? '').not.toContain(user.userId)
+    expect(store.get('cac_local_votes_v2') ?? '').not.toContain(user.userId)
+    expect(store.get('cac_local_redeems_v1') ?? '').not.toContain(user.userId)
+    expect(store.get('cac_local_blueprint_buys_v1') ?? '').not.toContain(user.userId)
+  })
 })

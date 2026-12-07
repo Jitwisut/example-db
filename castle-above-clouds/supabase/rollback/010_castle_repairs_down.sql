@@ -1,10 +1,11 @@
 begin;
-drop function public.settle_magic_wand_attempt(bigint);
-drop function public.reserve_magic_wand_attempt();
-alter table public.magic_wand_usage drop column needs_credit, drop column settled;
-drop function public.list_blueprint_catalog();
-drop policy "Owned blueprints are readable" on public.blueprints;
-drop function public.owns_blueprint_purchase(uuid);
+drop function if exists public.settle_magic_wand_attempt(bigint);
+drop function if exists public.reserve_magic_wand_attempt();
+alter table public.magic_wand_usage drop column if exists needs_credit, drop column if exists settled;
+drop function if exists public.list_blueprint_catalog();
+drop policy if exists "Owned blueprints are readable" on public.blueprints;
+drop function if exists public.owns_blueprint_purchase(uuid);
+drop policy if exists "Published blueprints or own blueprints are readable" on public.blueprints;
 create policy "Published blueprints or own blueprints are readable" on public.blueprints for select using (is_published or creator_id=auth.uid());
 create or replace function public.purchase_blueprint(p_blueprint_id uuid)
 returns jsonb
@@ -268,9 +269,9 @@ begin
 end;
 $$;
 
-drop function public.reconcile_topup_reversal(uuid,text,integer,text);
-drop table public.topup_lost_disputes;
-drop trigger snapshot_order_bonus on public.topup_orders;
-drop function public.snapshot_order_bonus();
-alter table public.topup_orders drop column first_bonus_expected, drop column refunded_satang, drop column reversal_target_gems;
+drop function if exists public.reconcile_topup_reversal(uuid,text,integer,text);
+drop table if exists public.topup_lost_disputes;
+drop trigger if exists snapshot_order_bonus on public.topup_orders;
+drop function if exists public.snapshot_order_bonus();
+alter table public.topup_orders drop column if exists first_bonus_expected, drop column if exists refunded_satang, drop column if exists reversal_target_gems;
 commit;

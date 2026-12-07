@@ -14,9 +14,15 @@ export const CASTLE_SETUP_FILES = [
 /* ---------- SNAPSHOT: อ่านทุกตารางหลังรันคำสั่ง แล้วปรับฉาก 3D ให้ตรง ---------- */
 export const TABLES = ['islands', 'buildings', 'residents', 'lanterns', 'routes']
 
+const ALLOWED_TABLES = new Set(TABLES)
+function assertTable(table) {
+  if (!ALLOWED_TABLES.has(table)) throw new Error(`unknown table "${table}"`)
+  return table
+}
+
 export const selectWholeTable = table => `
   SELECT *
-  FROM ${table}
+  FROM ${assertTable(table)}
   ORDER BY id`
 
 
@@ -60,8 +66,8 @@ export const INSPECT = {
 
 /* ---------- TABLE GUIDE: อ่านโครงสร้างตารางจริงจาก SQLite ---------- */
 export const GUIDE = {
-  columns:     table => `PRAGMA table_info(${table})`,
-  foreignKeys: table => `PRAGMA foreign_key_list(${table})`,
+  columns:     table => `PRAGMA table_info(${assertTable(table)})`,
+  foreignKeys: table => `PRAGMA foreign_key_list(${assertTable(table)})`,
 }
 
 

@@ -14,11 +14,17 @@ describe('friendlyError', () => {
     expect(friendlyErrorKey(new Error('rate_limited_minute'))).toBe('err.wandRateLimit')
     expect(friendlyErrorKey(new Error('Not enough Astral Gems'))).toBe('err.notEnoughGems')
     expect(friendlyErrorKey(new Error('World slot limit reached'))).toBe('err.worldSlotLimit')
+    expect(friendlyErrorKey(new Error('Maximum world slots reached (20)'))).toBe('err.maxWorldSlots')
+    expect(friendlyErrorKey(new Error('Blueprint price changed'))).toBe('err.blueprintPriceChanged')
+    expect(friendlyErrorKey({ message: 'Not enough Astral Gems' })).toBe('err.notEnoughGems')
     expect(friendlyErrorKey(new Error('Promo code already redeemed'))).toBe('err.promoAlreadyRedeemed')
     expect(friendlyErrorKey(new Error('Insufficient Season XP'))).toBe('err.seasonXpLow')
     expect(friendlyErrorKey(new Error('Cannot purchase your own blueprint'))).toBe('err.ownBlueprint')
     const th = friendlyError(new Error('This contest is not open for voting'), (k, v) => translate('th', k, v))
     expect(th).toBe('รอบประกวดนี้ปิดโหวตแล้ว')
+    expect(friendlyError({ message: 'Maximum world slots reached (20)' }, (k, v) => translate('en', k, v))).not.toBe('[object Object]')
+    // Prototype keys must not leak Function strings via translate()
+    expect(translate('th', 'constructor' as never)).toBe('constructor')
   })
 
   it('passes unknown messages through unchanged', () => {

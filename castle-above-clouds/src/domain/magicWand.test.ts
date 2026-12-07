@@ -71,4 +71,27 @@ describe('AI-to-SQL Magic Wand (Tier 1 Local Thai/EN Engine & Safety)', () => {
     expect(res.tier).toBe('local')
     expect(res.sql).toContain("UPDATE buildings SET roof_color = 'gold'")
   })
+
+  it('does not confuse English substrings like "stone" with the number word "one"', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const spell = compileLocalSpell('build 3 stone towers', snap)
+    expect(spell.ok).toBe(true)
+    expect(spell.statementsCount).toBe(3)
+  })
+
+  it('spawns free crystal_cluster decorations without a false locked crystal-roof warning', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const spell = compileLocalSpell('add 3 crystal clusters', snap, [])
+    expect(spell.ok).toBe(true)
+    expect(spell.sql).toContain("'crystal_cluster'")
+    expect(spell.warning).toBeUndefined()
+  })
 })

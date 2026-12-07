@@ -189,7 +189,7 @@ export function ArchitectRuneDrawer({
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                   e.preventDefault()
-                  onRunSql(sql)
+                  if (!running) onRunSql(sql)
                 }
               }}
               aria-label={t('rune.editor')}
@@ -223,8 +223,8 @@ export function ArchitectRuneDrawer({
                   <table>
                     <thead>
                       <tr>
-                        {lastResult.columns.map((c) => (
-                          <th key={c} scope="col">
+                        {lastResult.columns.map((c, idx) => (
+                          <th key={`${idx}-${c}`} scope="col">
                             {c}
                           </th>
                         ))}

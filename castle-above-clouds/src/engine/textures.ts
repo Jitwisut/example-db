@@ -54,6 +54,7 @@ export interface TextureBundle {
   moon: THREE.CanvasTexture
   water: THREE.CanvasTexture
   snow: THREE.CanvasTexture
+  sharedSet: ReadonlySet<THREE.Texture>
   dispose: () => void
 }
 
@@ -224,6 +225,7 @@ export function createTextures(anisotropy = 4): TextureBundle {
   )
 
   const all = [plaster, stone, roof, wood, grass, rock, windowTex, awning, cloud, glow, moon, water, snow]
+  const sharedSet = new Set<THREE.Texture>(all)
 
   return {
     plaster,
@@ -239,6 +241,7 @@ export function createTextures(anisotropy = 4): TextureBundle {
     moon,
     water,
     snow,
+    sharedSet,
     dispose: () => all.forEach((t) => t.dispose()),
   }
 }

@@ -1,4 +1,5 @@
 import { SCHEMA_SQL } from './schema'
+import { interpolateSql } from './templates'
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
@@ -194,4 +195,47 @@ it('keeps blueprint content during replay and SQL export', () => {
   expect(readSnapshot(restored)).toEqual(undone)
   initial.close()
   restored.close()
+})
+
+it('prevents savepoint collision bypass, unsafe action_log replay, exportSqlScroll comment injection, and literal ? interpolation', () => {
+  // HIGH-07: User-created SAVEPOINT cac_unlock_guard must not defeat randomized guard savepoint
+  let db = createDbFromTemplate(SQL, 'starter_keep')
+  const before = readSnapshot(db).decorations.length
+  const spoofed = runGuardedStatements(
+    SQL,
+    db,
+    "BEGIN; INSERT INTO decorations (island_id, kind) VALUES (1, 'sky_dragon'); SAVEPOINT cac_unlock_guard;",
+    [],
+  )
+  db = spoofed.db
+  expect(spoofed.run.ok).toBe(false)
+  expect(readSnapshot(db).decorations).toHaveLength(before)
+  db.close()
+
+  // HIGH-12: replayActionLog ignores tampered DDL entries in action_log
+  const replayed = replayActionLog(
+    SQL,
+    'starter_keep',
+    [{ seq: 1, ts: Date.now(), source: 'sql', summary: 'evil', sql_text: 'DROP TABLE buildings;' }],
+    1,
+  )
+  expect(replayed.buildings.length).toBeGreaterThan(0)
+
+  // HIGH-12: exportSqlScroll strips newlines in header comments so title cannot break out of `-- Title:` to inject SQL
+  const injectedSnap = {
+    ...replayed,
+    meta: { ...replayed.meta, title: 'Castle\nDROP TABLE buildings; --' },
+  }
+  const scroll = exportSqlScroll(injectedSnap)
+  expect(scroll.split('\n')[1]).toBe('-- Title: Castle DROP TABLE buildings; --')
+  const checkDb = new SQL.Database()
+  checkDb.run(SCHEMA_SQL)
+  checkDb.run(scroll)
+  expect(readSnapshot(checkDb).buildings.length).toBeGreaterThan(0)
+  checkDb.close()
+
+  // templates.ts: interpolateSql skips ? inside string literals and comments
+  const interp = interpolateSql("UPDATE buildings SET name = 'What?' -- ignore ?\nWHERE id = ?;", [7])
+  expect(interp).toContain("name = 'What?'")
+  expect(interp).toContain('WHERE id = 7;')
 })

@@ -9,10 +9,69 @@ export function sqlLiteral(val: SqlParam): string {
 /** Replace positional ? placeholders with escaped SQL literals for replayable action_log entries */
 export function interpolateSql(sql: string, params: SqlParam[] = []): string {
   let idx = 0
-  return sql.replace(/\?/g, () => {
-    const val = idx < params.length ? params[idx++] : null
-    return sqlLiteral(val)
-  })
+  let out = ''
+  let i = 0
+  const n = sql.length
+
+  while (i < n) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+
+    // Skip single-quoted string literals so '?' inside strings is never replaced
+    if (ch === "'") {
+      out += ch
+      i++
+      while (i < n) {
+        out += sql[i]
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            out += sql[i + 1]
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+
+    // Skip line comments
+    if (ch === '-' && next === '-') {
+      while (i < n && sql[i] !== '\n') {
+        out += sql[i++]
+      }
+      continue
+    }
+
+    // Skip block comments
+    if (ch === '/' && next === '*') {
+      out += '/*'
+      i += 2
+      while (i < n) {
+        if (sql[i] === '*' && sql[i + 1] === '/') {
+          out += '*/'
+          i += 2
+          break
+        }
+        out += sql[i++]
+      }
+      continue
+    }
+
+    if (ch === '?') {
+      const val = idx < params.length ? params[idx++] : null
+      out += sqlLiteral(val)
+      i++
+      continue
+    }
+
+    out += ch
+    i++
+  }
+
+  return out
 }
 
 export interface TemplateSeed {

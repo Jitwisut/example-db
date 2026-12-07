@@ -12,6 +12,27 @@ import type { GiftIslandMeta, GuestLanternTier, PublishedWorld, TemplateId } fro
 import { DeleteAccountSection } from './LegalModals'
 import { ConfirmButton, ErrorNote, Field, Modal, Swatches } from './kit'
 
+function toSafeCssThumbUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed
+  }
+  if (/^https:\/\/[^\s"'<>()]+$/i.test(trimmed)) {
+    return trimmed
+  }
+  return null
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard?.writeText(text)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /* ==================== Sign in · Save & share ==================== */
 
 interface AuthShareModalProps {
@@ -67,6 +88,7 @@ export function AuthShareModal(props: AuthShareModalProps) {
   const profileUrl = session ? `${window.location.origin}/@${session.profile.username}` : ''
 
   const run = async (fn: () => Promise<void>) => {
+    if (busy) return
     setBusy(true)
     setError('')
     try {
@@ -128,8 +150,10 @@ export function AuthShareModal(props: AuthShareModalProps) {
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
-              if (authTab === 'signin') run(() => props.onEmailLogin(email, password))
-              else run(() => props.onEmailSignUp(email, password, username, displayName))
+              if (busy) return
+              const cleanEmail = email.trim()
+              if (authTab === 'signin') void run(() => props.onEmailLogin(cleanEmail, password))
+              else void run(() => props.onEmailSignUp(cleanEmail, password, username.trim(), displayName.trim()))
             }}
           >
             {authTab === 'signup' ? (
@@ -198,7 +222,7 @@ export function AuthShareModal(props: AuthShareModalProps) {
               <div style={{ fontWeight: 600 }}>{session.profile.display_name}</div>
               <div className="field__hint">@{session.profile.username}</div>
             </div>
-            <button type="button" className="btn btn--sm btn--ghost" onClick={() => run(props.onSignOut)}>
+            <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void run(props.onSignOut)}>
               <LogOut size={15} aria-hidden="true" /> {t('auth.signOut')}
             </button>
           </div>
@@ -331,10 +355,11 @@ export function AuthShareModal(props: AuthShareModalProps) {
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(shareUrl)
-                        setCopied(true)
-                        setTimeout(() => setCopied(false), 2000)
+                      onClick={async () => {
+                        if (await copyTextSafe(shareUrl)) {
+                          setCopied(true)
+                          setTimeout(() => setCopied(false), 2000)
+                        }
                       }}
                     >
                       {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
@@ -358,10 +383,11 @@ export function AuthShareModal(props: AuthShareModalProps) {
                     <button
                       type="button"
                       className="btn btn--sm btn--ghost"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(embedSnippet)
-                        setEmbedCopied(true)
-                        setTimeout(() => setEmbedCopied(false), 2000)
+                      onClick={async () => {
+                        if (await copyTextSafe(embedSnippet)) {
+                          setEmbedCopied(true)
+                          setTimeout(() => setEmbedCopied(false), 2000)
+                        }
                       }}
                     >
                       <Code size={14} aria-hidden="true" />{' '}
@@ -433,15 +459,22 @@ export function GuestLanternModal({
         className="stack"
         onSubmit={async (e) => {
           e.preventDefault()
+          if (busy) return
           if (needsGems && onOpenTopUp) {
             onClose()
             onOpenTopUp()
             return
           }
+          const cleanName = authorName.trim()
+          const cleanMsg = message.trim()
+          if (!cleanName || !cleanMsg) {
+            setError(isTh ? 'กรุณากรอกชื่อและข้อความอวยพร' : 'Please enter your name and message.')
+            return
+          }
           setBusy(true)
           setError('')
           try {
-            await onSubmit({ authorName, message, color, tier })
+            await onSubmit({ authorName: cleanName, message: cleanMsg, color, tier })
             onClose()
           } catch (err) {
             setError(err instanceof Error ? err.message : String(err))
@@ -584,7 +617,18 @@ export function CaptureModal({
             {t('cap.landscape')}
           </button>
         </div>
-        <button type="button" className="btn btn--ghost" onClick={() => setPreviewUrl(onCapturePostcard(aspect))}>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={() => {
+            setError('')
+            try {
+              setPreviewUrl(onCapturePostcard(aspect))
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e))
+            }
+          }}
+        >
           <Camera size={15} aria-hidden="true" /> {t('cap.retake')}
         </button>
       </div>
@@ -603,10 +647,13 @@ export function CaptureModal({
 
       <div className="grid-2">
         <a
-          href={previewUrl}
+          href={previewUrl || undefined}
           download={`${safeName}-${aspect.replace(':', 'x')}.png`}
           className="btn btn--primary btn--wrap"
           aria-disabled={!previewUrl}
+          onClick={(e) => {
+            if (!previewUrl) e.preventDefault()
+          }}
         >
           <Download size={16} aria-hidden="true" /> {t('cap.download')}
         </a>
@@ -622,9 +669,10 @@ export function CaptureModal({
             try {
               const blob = await onRecordReel((r) => setProgress(r))
               const url = URL.createObjectURL(blob)
+              const ext = blob.type.includes('mp4') ? 'mp4' : 'webm'
               const a = document.createElement('a')
               a.href = url
-              a.download = `${safeName}-8s.webm`
+              a.download = `${safeName}-8s.${ext}`
               document.body.appendChild(a)
               a.click()
               a.remove()
@@ -683,13 +731,14 @@ export function ExploreModal({
         <div className="gallery">
           {worlds.map((w) => {
             const wm = WEATHER_PRESETS[w.weather] ?? WEATHER_PRESETS.moonlit
+            const safeThumb = toSafeCssThumbUrl(w.thumbnail_data_url)
             return (
               <article key={w.id} className="card">
                 <div
                   className="card__thumb"
                   style={
-                    w.thumbnail_data_url
-                      ? { backgroundImage: `url(${w.thumbnail_data_url})` }
+                    safeThumb
+                      ? { backgroundImage: `url("${safeThumb}")` }
                       : { backgroundColor: wm.skyMid }
                   }
                 >

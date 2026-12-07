@@ -565,8 +565,19 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       const rWing = new THREE.Mesh(wingGeo, birdMat)
       rWing.scale.x = -1
       bGrp.add(lWing, rWing)
+      const offset = i * 0.55
+      const r = 5.5 + (i % 3) * 1.6
+      const y = (i % 3) * 0.65
+      // Spread initial flock formation so ghosts & static thumbnails show distinct silhouettes
+      const initR = ctx.isGhost ? 0.55 + (i % 3) * 0.45 : r * 0.25
+      const initA = offset + row.id
+      bGrp.position.set(Math.cos(initA) * initR, y, Math.sin(initA) * initR)
+      bGrp.rotation.y = -initA
+      const initFlap = Math.sin(offset * 4) * 0.35
+      lWing.rotation.z = initFlap
+      rWing.rotation.z = -initFlap
       flock.add(bGrp)
-      birds.push({ grp: bGrp, lWing, rWing, offset: i * 0.55, r: 5.5 + (i % 3) * 1.6, y: (i % 3) * 0.65 })
+      birds.push({ grp: bGrp, lWing, rWing, offset, r, y })
     }
     g.add(flock)
     if (!ctx.isGhost) {
@@ -831,9 +842,13 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     })
     marker(g, 'anchor', 0, 3.5, 0)
   } else if (kind === 'sky_phoenix') {
+    const hasCustomColor = Boolean(row.color && row.color !== 'default')
+    const primaryHex = hasCustomColor ? lightColor(row.color).hex : '#ff9436'
+    const tipHex = hasCustomColor ? lightColor(row.color).hex : '#ffe57f'
+    const haloHex = hasCustomColor ? primaryHex : '#ff8a3d'
     const pivot = new THREE.Group()
-    const bodyMat = new THREE.MeshBasicMaterial({ color: '#ff9436', toneMapped: false })
-    const tipMat = new THREE.MeshBasicMaterial({ color: '#ffe57f', toneMapped: false })
+    const bodyMat = new THREE.MeshBasicMaterial({ color: primaryHex, toneMapped: false })
+    const tipMat = new THREE.MeshBasicMaterial({ color: tipHex, toneMapped: false })
     const bird = new THREE.Group()
 
     const torso = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.35, 10), bodyMat)
@@ -864,7 +879,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     const halo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: TEX.glow,
-        color: '#ff8a3d',
+        color: haloHex,
         transparent: true,
         opacity: 0.72,
         depthWrite: false,
@@ -888,16 +903,20 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     })
     marker(g, 'anchor', 0, 2.5, 0)
   } else if (kind === 'astral_whale') {
+    const hasCustomColor = Boolean(row.color && row.color !== 'default')
+    const skinHex = hasCustomColor ? lightColor(row.color).hex : '#56c6f5'
+    const bellyHex = hasCustomColor ? skinHex : '#b4f3ff'
+    const auraHex = hasCustomColor ? skinHex : '#7be8ff'
     const pivot = new THREE.Group()
     const whale = new THREE.Group()
     const skinMat = new THREE.MeshStandardMaterial({
-      color: '#56c6f5',
-      emissive: '#1e6896',
-      emissiveIntensity: 0.75,
+      color: skinHex,
+      emissive: hasCustomColor ? skinHex : '#1e6896',
+      emissiveIntensity: hasCustomColor ? 0.45 : 0.75,
       roughness: 0.35,
       metalness: 0.2,
     })
-    const bellyMat = new THREE.MeshBasicMaterial({ color: '#b4f3ff', toneMapped: false })
+    const bellyMat = new THREE.MeshBasicMaterial({ color: bellyHex, toneMapped: false })
 
     const hull = new THREE.Mesh(new THREE.SphereGeometry(0.95, 22, 16), skinMat)
     hull.scale.set(0.85, 0.72, 2.35)
@@ -921,7 +940,7 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
     const aura = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: TEX.glow,
-        color: '#7be8ff',
+        color: auraHex,
         transparent: true,
         opacity: 0.58,
         depthWrite: false,
@@ -955,6 +974,12 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       y: 0.3 + rnd() * 1.8,
       sp: 0.4 + rnd() * 0.7,
     }))
+    for (let i = 0; i < n; i++) {
+      const s = seeds[i]
+      pos[i * 3] = Math.cos(s.a) * s.r
+      pos[i * 3 + 1] = s.y
+      pos[i * 3 + 2] = Math.sin(s.a) * s.r
+    }
     const pg = new THREE.BufferGeometry()
     pg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     const pts = new THREE.Points(

@@ -129,15 +129,15 @@ function attachChimneySmoke(
 ): (() => void) | null {
   if (ctx.isGhost) return null
   const puffs: THREE.Mesh[] = []
-  const smokeMat = new THREE.MeshBasicMaterial({
-    color: '#d8dfeb',
-    transparent: true,
-    opacity: 0.22,
-    depthWrite: false,
-  })
   const geo = new THREE.IcosahedronGeometry(0.14, 3)
   for (let i = 0; i < 5; i++) {
-    const p = new THREE.Mesh(geo, smokeMat.clone())
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: '#d8dfeb',
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    })
+    const p = new THREE.Mesh(geo, puffMat)
     p.position.set(x, y + i * 0.4, z)
     g.add(p)
     puffs.push(p)

@@ -141,8 +141,8 @@ export function BlitzOverlay({
                 onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
                 placeholder={t('blitz.joinPh')}
                 aria-label={t('blitz.joinPh')}
-                maxLength={8}
-                style={{ width: '9rem' }}
+                maxLength={12}
+                style={{ width: '9.5rem' }}
               />
               <button type="submit" className="btn" disabled={sanitizeRoomCode(joinInput).length < 3}>
                 <LogIn size={15} aria-hidden="true" /> {t('blitz.join')}
@@ -231,6 +231,7 @@ export function BlitzOverlay({
   /* ---------------- Building ---------------- */
   if (state.phase === 'building') {
     const urgent = state.remainingSec <= 10
+    const isHost = Boolean(state.players.find((p) => p.id === selfId)?.isHost)
     return (
       <>
         <div className={`hud-top panel ${urgent ? 'is-urgent' : ''}`} role="region" aria-label={t('blitz.title')}>
@@ -250,9 +251,11 @@ export function BlitzOverlay({
                 <IconButton key={em.value} label={t('blitz.emote')} icon={em.icon} ghost size="sm" onClick={() => onSendEmote(em.value)} tipSide="bottom" />
               ))}
             </div>
-            <button type="button" className="btn btn--sm" onClick={onFinishBuildingNow}>
-              <FastForward size={15} aria-hidden="true" /> {t('blitz.finishNow')}
-            </button>
+            {isHost ? (
+              <button type="button" className="btn btn--sm" onClick={onFinishBuildingNow}>
+                <FastForward size={15} aria-hidden="true" /> {t('blitz.finishNow')}
+              </button>
+            ) : null}
             <IconButton label={t('blitz.leave')} icon={X} ghost size="sm" onClick={onLeaveBlitz} tipSide="bottom" />
           </div>
         </div>
@@ -286,6 +289,7 @@ export function BlitzOverlay({
   if (state.phase === 'touring') {
     const current = state.players[state.tourIndex] ?? state.players[0]
     const isSelf = current?.id === selfId
+    const isHost = Boolean(state.players.find((p) => p.id === selfId)?.isHost)
     const myStars = current ? state.myVotes[current.id] ?? 0 : 0
 
     return (
@@ -323,9 +327,11 @@ export function BlitzOverlay({
           <span className="chip chip--sky">{t('blitz.beingViewed')}</span>
         )}
 
-        <button type="button" className="btn btn--ghost" onClick={onAdvanceTour}>
-          <FastForward size={15} aria-hidden="true" /> {t('blitz.nextIsland')}
-        </button>
+        {isHost ? (
+          <button type="button" className="btn btn--ghost" onClick={onAdvanceTour}>
+            <FastForward size={15} aria-hidden="true" /> {t('blitz.nextIsland')}
+          </button>
+        ) : null}
       </div>
     )
   }

@@ -1,5 +1,14 @@
 project_id = "castle-above-clouds"
 
+[functions.magic-wand]
+verify_jwt = true
+
+[functions.topup-checkout]
+verify_jwt = true
+
+[functions.delete-account]
+verify_jwt = true
+
 [functions.topup-webhook]
 verify_jwt = false
 

@@ -115,6 +115,54 @@ function uid(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
 }
 
+function hashFnvLocalPassword(salt: string, password: string): string {
+  const input = `${salt}:${password}`
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b9
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b)
+  }
+  return `fnv:${salt}:${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+async function hashSha256LocalPassword(salt: string, password: string): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null
+  const input = `${salt}:${password}`
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+  return `sha256:${salt}:${hex}`
+}
+
+async function hashLocalPassword(salt: string, password: string): Promise<string> {
+  const sha = await hashSha256LocalPassword(salt, password)
+  if (sha) return sha
+  return hashFnvLocalPassword(salt, password)
+}
+
+async function verifyLocalPassword(stored: string, candidate: string): Promise<{ ok: boolean; needsUpgrade: boolean }> {
+  if (!stored || !candidate) return { ok: false, needsUpgrade: false }
+  if (stored.startsWith('sha256:')) {
+    const parts = stored.split(':')
+    if (parts.length !== 3) return { ok: false, needsUpgrade: false }
+    const computed = await hashSha256LocalPassword(parts[1], candidate)
+    return { ok: computed === stored, needsUpgrade: false }
+  }
+  if (stored.startsWith('fnv:')) {
+    const parts = stored.split(':')
+    if (parts.length !== 3) return { ok: false, needsUpgrade: false }
+    const ok = hashFnvLocalPassword(parts[1], candidate) === stored
+    const canUpgrade = ok && typeof crypto !== 'undefined' && Boolean(crypto.subtle)
+    return { ok, needsUpgrade: canUpgrade }
+  }
+  // Legacy plaintext migration support for existing localStorage entries (non-empty passwords only)
+  const ok = stored === candidate
+  return { ok, needsUpgrade: ok }
+}
+
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -613,14 +661,24 @@ export class LocalRepository implements CloudRepository {
   private readJson<T>(key: string, fallback: T): T {
     try {
       const raw = this.storage.getItem(key)
-      return raw ? (JSON.parse(raw) as T) : fallback
+      if (!raw) return fallback
+      const parsed: unknown = JSON.parse(raw)
+      if (Array.isArray(fallback) && !Array.isArray(parsed)) return fallback
+      if (fallback !== null && typeof fallback === 'object' && !Array.isArray(fallback)) {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback
+      }
+      return parsed as T
     } catch {
       return fallback
     }
   }
 
   private writeJson(key: string, value: unknown) {
-    this.storage.setItem(key, JSON.stringify(value))
+    try {
+      this.storage.setItem(key, JSON.stringify(value))
+    } catch {
+      // Ignore storage quota / private-browsing write errors gracefully
+    }
   }
 
   private ensureSeeded() {
@@ -739,12 +797,18 @@ export class LocalRepository implements CloudRepository {
       username: p.username,
       display_name: p.display_name,
       avatar_url: p.avatar_url ?? null,
-      stardust: typeof p.stardust === 'number' ? p.stardust : ECONOMY.startingStardust,
-      gems: typeof p.gems === 'number' ? p.gems : 0,
-      ai_credits: typeof p.ai_credits === 'number' ? p.ai_credits : 0,
-      max_world_slots: typeof p.max_world_slots === 'number' ? p.max_world_slots : 2,
+      stardust: typeof p.stardust === 'number' && Number.isFinite(p.stardust) ? p.stardust : ECONOMY.startingStardust,
+      gems: typeof p.gems === 'number' && Number.isFinite(p.gems) ? p.gems : 0,
+      ai_credits: typeof p.ai_credits === 'number' && Number.isFinite(p.ai_credits) ? p.ai_credits : 0,
+      max_world_slots: typeof p.max_world_slots === 'number' && Number.isFinite(p.max_world_slots) ? p.max_world_slots : 2,
       first_topup_claimed: Boolean(p.first_topup_claimed),
-      creator_credits: typeof p.creator_credits === 'number' ? p.creator_credits : 0,
+      creator_credits: typeof p.creator_credits === 'number' && Number.isFinite(p.creator_credits) ? p.creator_credits : 0,
+      creator_stardust_earned:
+        typeof p.creator_stardust_earned === 'number' && Number.isFinite(p.creator_stardust_earned)
+          ? p.creator_stardust_earned
+          : 0,
+      gem_debt: typeof p.gem_debt === 'number' && Number.isFinite(p.gem_debt) ? p.gem_debt : 0,
+      account_frozen: Boolean(p.account_frozen),
       unlocked_items: Array.isArray(p.unlocked_items) ? p.unlocked_items : [],
       badges: Array.isArray(p.badges) ? p.badges : [],
       is_admin: Boolean(p.is_admin),
@@ -775,16 +839,16 @@ export class LocalRepository implements CloudRepository {
   }
 
   private grantSeasonXpLocal(userId: string, xp: number) {
-    if (xp <= 0) return
+    if (!Number.isFinite(xp) || xp <= 0) return
     const map = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
     const cur = map[userId] ?? {
       season_id: ACTIVE_SEASON_DEFAULT.id,
-      xp: 0,
+      xp: 120, // Match getActiveSeason() starter demo XP so first earn never drops XP
       has_premium: false,
       claimed_free_levels: [],
       claimed_premium_levels: [],
     }
-    cur.xp += xp
+    cur.xp += Math.round(xp)
     map[userId] = cur
     this.writeJson(KEYS.seasonProgress, map)
   }
@@ -847,8 +911,18 @@ export class LocalRepository implements CloudRepository {
   async signInWithEmail(email: string, password: string): Promise<AuthSession> {
     const cleanEmail = email.trim().toLowerCase()
     const users = this.readJson<StoredUser[]>(KEYS.users, [])
-    const found = users.find((u) => u.email === cleanEmail && u.password === password)
-    if (!found) throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง (ใน Local Mode กดสมัครใหม่หรือใช้ Quick Sign-In ได้เลย)')
+    const found = users.find((u) => u.email === cleanEmail)
+    if (!found) {
+      throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง (ใน Local Mode กดสมัครใหม่หรือใช้ Quick Sign-In ได้เลย)')
+    }
+    const verified = await verifyLocalPassword(found.password, password)
+    if (!verified.ok) {
+      throw new Error('อีเมลหรือรหัสผ่านไม่ถูกต้อง (ใน Local Mode กดสมัครใหม่หรือใช้ Quick Sign-In ได้เลย)')
+    }
+    if (verified.needsUpgrade) {
+      found.password = await hashLocalPassword(uid('salt'), password)
+      this.writeJson(KEYS.users, users)
+    }
     found.profile = this.normalizeProfile(found.profile)
     const session: AuthSession = { userId: found.id, email: found.email, profile: found.profile }
     this.writeJson(KEYS.session, session)
@@ -873,14 +947,15 @@ export class LocalRepository implements CloudRepository {
     if (users.some((u) => u.profile.username === username)) throw new Error('ชื่อผู้ใช้ @' + username + ' ถูกใช้แล้ว')
 
     const id = uid('user')
+    const passwordHash = await hashLocalPassword(uid('salt'), password)
     const user: StoredUser = {
       id,
       email: cleanEmail,
-      password,
+      password: passwordHash,
       profile: this.normalizeProfile({
         id,
         username,
-        display_name: displayName.trim() || username,
+        display_name: (displayName.trim() || username).slice(0, 40),
         stardust: ECONOMY.startingStardust,
         unlocked_items: [],
         badges: [],
@@ -914,11 +989,26 @@ export class LocalRepository implements CloudRepository {
   }
 
   loadLocalDraft(): DraftBundle | null {
-    return this.readJson<DraftBundle | null>(KEYS.draft, null)
+    const parsed = this.readJson<DraftBundle | null>(KEYS.draft, null)
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.snapshot ||
+      !Array.isArray(parsed.snapshot.islands) ||
+      !Array.isArray(parsed.snapshot.buildings) ||
+      !Array.isArray(parsed.actionLog)
+    ) {
+      return null
+    }
+    return parsed
   }
 
   clearLocalDraft(): void {
-    this.storage.removeItem(KEYS.draft)
+    try {
+      this.storage.removeItem(KEYS.draft)
+    } catch {
+      // ignore
+    }
   }
 
   async saveWorld(input: SaveWorldInput): Promise<PublishedWorld> {
@@ -934,15 +1024,16 @@ export class LocalRepository implements CloudRepository {
     if (slug.length < 3) throw new Error('ลิงก์เกาะ (slug) ต้องมีอย่างน้อย 3 ตัวอักษร (a-z, 0-9, -)')
 
     const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
-    const conflict = worlds.find((w) => w.slug === slug && w.owner_id !== session.userId)
-    if (conflict) throw new Error(`ลิงก์ /visit/${slug} ถูกใช้งานแล้ว กรุณาเปลี่ยนชื่อลิงก์`)
-
     const now = new Date().toISOString()
-    const existingIdx = worlds.findIndex(
-      (w) => (input.worldId && w.id === input.worldId) || (w.owner_id === session.userId && w.slug === slug),
-    )
+    // Enforce ownership when updating by worldId so one user can never overwrite another user's world
+    const existingIdx = input.worldId
+      ? worlds.findIndex((w) => w.id === input.worldId && w.owner_id === session.userId)
+      : worlds.findIndex((w) => w.owner_id === session.userId && w.slug === slug)
 
     const prev = existingIdx >= 0 ? worlds[existingIdx] : null
+    // Enforce global slug uniqueness (both across users AND across the same user's other worlds)
+    const conflict = worlds.find((w) => w.slug === slug && w.id !== prev?.id)
+    if (conflict) throw new Error(`ลิงก์ /visit/${slug} ถูกใช้งานแล้ว กรุณาเปลี่ยนชื่อลิงก์`)
     if (!prev) {
       const ownedCount = worlds.filter((w) => w.owner_id === session.userId).length
       const maxSlots = session.profile.max_world_slots ?? 2
@@ -956,7 +1047,7 @@ export class LocalRepository implements CloudRepository {
       owner_username: session.profile.username,
       owner_display_name: session.profile.display_name,
       slug,
-      title: input.title.trim() || input.snapshot.meta.title,
+      title: (input.title.trim() || input.snapshot.meta.title).slice(0, 60),
       weather: input.snapshot.meta.weather,
       snapshot: input.snapshot,
       action_log: input.actionLog,
@@ -1016,6 +1107,13 @@ export class LocalRepository implements CloudRepository {
     return [...worlds].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
   }
 
+  async listAllWorldsForAdmin(): Promise<PublishedWorld[]> {
+    const session = await this.getSession()
+    if (!session?.profile.is_admin) return []
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    return [...worlds].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+  }
+
   async incrementVisit(worldId: string): Promise<void> {
     const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
     const w = worlds.find((item) => item.id === worldId)
@@ -1057,7 +1155,7 @@ export class LocalRepository implements CloudRepository {
         if (ownerUser) {
           ownerUser.profile = this.normalizeProfile(ownerUser.profile)
           ownerUser.profile.stardust += creatorReward
-          ownerUser.profile.creator_credits = (ownerUser.profile.creator_credits ?? 0) + creatorReward
+          ownerUser.profile.creator_stardust_earned = (ownerUser.profile.creator_stardust_earned ?? 0) + creatorReward
           this.writeJson(KEYS.users, users)
           this.appendLedger(ownerUser.id, 'stardust', creatorReward, ownerUser.profile.stardust, 'lantern_tip_received', worldId)
         }
@@ -1228,6 +1326,15 @@ export class LocalRepository implements CloudRepository {
     const recent = new Set(recentPairKeys)
     const pairKey = (a: string, b: string) => [a, b].sort().join('::')
 
+    // Exclude pairs already judged today by this voter (matches castDuelVote dedup)
+    const voterKey = session?.userId ?? 'guest_local_voter'
+    const today = todayKey()
+    const votedToday = new Set(
+      this.readJson<StoredVote[]>(KEYS.votes, [])
+        .filter((v) => v.challenge_id === challengeId && v.voter_id === voterKey && v.day === today)
+        .map((v) => pairKey(v.winner_entry_id, v.loser_entry_id)),
+    )
+
     // Build candidate pairs preferring close-Elo and non-recent matchups
     const candidates: { a: ChallengeEntry; b: ChallengeEntry; score: number }[] = []
     for (let i = 0; i < entries.length; i++) {
@@ -1235,12 +1342,14 @@ export class LocalRepository implements CloudRepository {
         const a = entries[i]
         const b = entries[j]
         const key = pairKey(a.id, b.id)
+        if (votedToday.has(key)) continue
         const eloDiff = Math.abs(a.elo_rating - b.elo_rating)
         const penalty = recent.has(key) ? 1000 : 0
         const score = penalty + eloDiff * 0.5 + (a.matches + b.matches) * 6 + Math.random() * 80
         candidates.push({ a, b, score })
       }
     }
+    if (candidates.length === 0) return null
     candidates.sort((x, y) => x.score - y.score)
     const pick = candidates[0]
     const flip = Math.random() < 0.5
@@ -1259,6 +1368,11 @@ export class LocalRepository implements CloudRepository {
     if (winnerEntryId === loserEntryId) throw new Error('ไม่สามารถโหวตเกาะเดียวกันได้')
 
     const session = await this.getSession()
+    const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
+    const ch = challenges.find((c) => c.id === challengeId)
+    if (!ch || (ch.status !== 'active' && ch.status !== 'voting')) {
+      throw new Error('This contest is not open for voting')
+    }
     const entries = this.readJson<StoredEntry[]>(KEYS.entries, [])
     const win = entries.find((e) => e.id === winnerEntryId && e.challenge_id === challengeId)
     const lose = entries.find((e) => e.id === loserEntryId && e.challenge_id === challengeId)
@@ -1266,6 +1380,29 @@ export class LocalRepository implements CloudRepository {
 
     if (session && (win.owner_id === session.userId || lose.owner_id === session.userId)) {
       throw new Error('ไม่สามารถโหวตในคู่ที่มีเกาะของตัวเองได้')
+    }
+
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const winWorld = worlds.find((w) => w.id === win.world_id)
+    const loseWorld = worlds.find((w) => w.id === lose.world_id)
+    if (!winWorld?.is_public || !loseWorld?.is_public) {
+      throw new Error('World must be public')
+    }
+
+    const voterKey = session?.userId ?? 'guest_local_voter'
+    const votes = this.readJson<StoredVote[]>(KEYS.votes, [])
+    const today = todayKey()
+    const pairKey = [winnerEntryId, loserEntryId].sort().join('::')
+    if (
+      votes.some(
+        (v) =>
+          v.challenge_id === challengeId &&
+          v.voter_id === voterKey &&
+          v.day === today &&
+          [v.winner_entry_id, v.loser_entry_id].sort().join('::') === pairKey,
+      )
+    ) {
+      throw new Error('You already judged this pair today')
     }
 
     const winBefore = win.elo_rating
@@ -1280,17 +1417,11 @@ export class LocalRepository implements CloudRepository {
     lose.matches += 1
     this.writeJson(KEYS.entries, entries)
 
-    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
-    const winWorld = worlds.find((w) => w.id === win.world_id)
-    const loseWorld = worlds.find((w) => w.id === lose.world_id)
-    if (winWorld) winWorld.elo_rating = winnerAfter
-    if (loseWorld) loseWorld.elo_rating = loserAfter
+    winWorld.elo_rating = winnerAfter
+    loseWorld.elo_rating = loserAfter
     this.writeJson(KEYS.worlds, worlds)
 
     // Daily Stardust award
-    const voterKey = session?.userId ?? 'guest_local_voter'
-    const votes = this.readJson<StoredVote[]>(KEYS.votes, [])
-    const today = todayKey()
     const dailyEarned = votes
       .filter((v) => v.voter_id === voterKey && v.day === today)
       .reduce((acc, v) => acc + v.stardust_awarded, 0)
@@ -1335,7 +1466,7 @@ export class LocalRepository implements CloudRepository {
     }
   }
 
-  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }> {
+  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; gems?: number; unlocked_items: string[] }> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนปลดล็อกของแต่งจากร้าน Stardust')
 
@@ -1352,12 +1483,12 @@ export class LocalRepository implements CloudRepository {
       const nextGems = (session.profile.gems ?? 0) - check.item.cost
       this.persistProfile({ ...session.profile, gems: nextGems, unlocked_items: nextUnlocked })
       this.appendLedger(session.userId, 'gems', -check.item.cost, nextGems, 'unlock_cosmetic', check.item.key)
-      return { stardust: session.profile.stardust, unlocked_items: nextUnlocked }
+      return { stardust: session.profile.stardust, gems: nextGems, unlocked_items: nextUnlocked }
     }
     const nextStardust = session.profile.stardust - check.item.cost
     this.persistProfile({ ...session.profile, stardust: nextStardust, unlocked_items: nextUnlocked })
     this.appendLedger(session.userId, 'stardust', -check.item.cost, nextStardust, 'unlock_cosmetic', check.item.key)
-    return { stardust: nextStardust, unlocked_items: nextUnlocked }
+    return { stardust: nextStardust, gems: session.profile.gems ?? 0, unlocked_items: nextUnlocked }
   }
 
   async createChallenge(input: CreateChallengeInput): Promise<Challenge> {
@@ -1370,6 +1501,7 @@ export class LocalRepository implements CloudRepository {
     const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
     if (challenges.some((c) => c.slug === slug)) throw new Error(`มีโจทย์ slug "${slug}" อยู่แล้ว`)
 
+    const durationDays = Number.isFinite(input.durationDays) ? Math.max(1, Math.min(90, Math.round(input.durationDays))) : 7
     const now = new Date()
     const ch: Challenge = {
       id: uid('ch'),
@@ -1381,7 +1513,7 @@ export class LocalRepository implements CloudRepository {
       budget: input.budget,
       status: 'active',
       starts_at: now.toISOString(),
-      ends_at: new Date(now.getTime() + Math.max(1, input.durationDays) * 24 * 3600 * 1000).toISOString(),
+      ends_at: new Date(now.getTime() + durationDays * 24 * 3600 * 1000).toISOString(),
       created_at: now.toISOString(),
     }
     challenges.unshift(ch)
@@ -1395,6 +1527,7 @@ export class LocalRepository implements CloudRepository {
     const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
     const ch = challenges.find((c) => c.id === challengeId)
     if (!ch) throw new Error('ไม่พบโจทย์นี้')
+    if (ch.status === 'completed') throw new Error('Contest already finalised')
     ch.status = status
     this.writeJson(KEYS.challenges, challenges)
     return ch
@@ -1407,6 +1540,7 @@ export class LocalRepository implements CloudRepository {
     const challenges = this.readJson<Challenge[]>(KEYS.challenges, [])
     const ch = challenges.find((c) => c.id === challengeId)
     if (!ch) throw new Error('ไม่พบโจทย์นี้')
+    if (ch.status === 'completed') throw new Error('Contest already finalised')
 
     const ranked = await this.listChallengeEntries(challengeId)
     const top3 = ranked.slice(0, 3)
@@ -1442,6 +1576,7 @@ export class LocalRepository implements CloudRepository {
         u.profile = this.normalizeProfile(u.profile)
         u.profile.stardust += payouts[idx]
         u.profile.badges = [...u.profile.badges, trophyTitle]
+        this.appendLedger(u.id, 'stardust', payouts[idx], u.profile.stardust, 'challenge_prize', ch.id)
         if (session.userId === u.id) {
           this.persistProfile(u.profile)
         }
@@ -1528,6 +1663,13 @@ export class LocalRepository implements CloudRepository {
     const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, [])
     const b = bridges.find((x) => x.id === bridgeId)
     if (!b) throw new Error('ไม่พบคำขอสะพานนี้')
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const toW = worlds.find((w) => w.id === b.to_world_id)
+    const isTargetOwner = Boolean(toW && toW.owner_id === session.userId && b.requester_id !== session.userId)
+    const isLocalNpcDemo = Boolean(toW && toW.owner_id.startsWith('seed_user_') && (b.requester_id === session.userId || session.profile.is_admin))
+    if (!isTargetOwner && !isLocalNpcDemo) {
+      throw new Error('เฉพาะเจ้าของเกาะปลายทางเท่านั้นที่ตอบรับคำขอสะพานนี้ได้')
+    }
     b.status = accept ? 'accepted' : 'rejected'
     this.writeJson(KEYS.bridges, bridges)
     return b
@@ -1536,8 +1678,17 @@ export class LocalRepository implements CloudRepository {
   async removeSkyBridge(bridgeId: string): Promise<void> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
-    const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, []).filter((b) => b.id !== bridgeId)
-    this.writeJson(KEYS.bridges, bridges)
+    const bridges = this.readJson<SkyBridge[]>(KEYS.bridges, [])
+    const target = bridges.find((b) => b.id === bridgeId)
+    if (!target) return
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const ownsEndpoint = worlds.some(
+      (w) => (w.id === target.from_world_id || w.id === target.to_world_id) && w.owner_id === session.userId,
+    )
+    if (target.requester_id !== session.userId && !ownsEndpoint && !session.profile.is_admin) {
+      throw new Error('คุณไม่มีสิทธิ์ยกเลิกสะพานนี้')
+    }
+    this.writeJson(KEYS.bridges, bridges.filter((b) => b.id !== bridgeId))
   }
 
   async listSkyGuilds(): Promise<SkyGuild[]> {
@@ -1626,6 +1777,11 @@ export class LocalRepository implements CloudRepository {
     const idx = guilds.findIndex((g) => g.id === guildId)
     if (idx < 0) return
     const g = guilds[idx]
+    const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
+    const ownsWorld = worlds.some((w) => w.id === worldId && w.owner_id === session.userId)
+    if (!ownsWorld && g.owner_id !== session.userId && !session.profile.is_admin) {
+      throw new Error('คุณไม่มีสิทธิ์ถอดเกาะนี้ออกจากกิลด์')
+    }
     g.member_world_ids = g.member_world_ids.filter((id) => id !== worldId)
     g.members = g.members.filter((m) => m.world_id !== worldId)
     if (g.member_world_ids.length === 0) {
@@ -1691,7 +1847,10 @@ export class LocalRepository implements CloudRepository {
   }
 
   async listContentReports(): Promise<ContentReport[]> {
-    return this.readJson<ContentReport[]>(KEYS.reports, [])
+    const session = await this.getSession()
+    if (!session) return []
+    const all = this.readJson<ContentReport[]>(KEYS.reports, [])
+    return session.profile.is_admin ? all : all.filter((r) => r.reporter_id === session.userId)
   }
 
   async resolveContentReport(
@@ -1713,13 +1872,78 @@ export class LocalRepository implements CloudRepository {
   async deleteMyAccountData(): Promise<{ deleted: boolean; worldsRemoved: number }> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อน')
+    const uidToDelete = session.userId
     const worlds = this.readJson<PublishedWorld[]>(KEYS.worlds, [])
-    const removed = worlds.filter((w) => w.owner_id === session.userId).length
-    this.writeJson(KEYS.worlds, worlds.filter((w) => w.owner_id !== session.userId))
-    const lanterns = this.readJson<GuestLantern[]>(KEYS.lanterns, [])
-    this.writeJson(KEYS.lanterns, lanterns.filter((l) => l.author_user_id !== session.userId))
+    const removedWorldIds = new Set(worlds.filter((w) => w.owner_id === uidToDelete).map((w) => w.id))
+    const removed = removedWorldIds.size
+    this.writeJson(KEYS.worlds, worlds.filter((w) => w.owner_id !== uidToDelete))
+    this.writeJson(
+      KEYS.lanterns,
+      this.readJson<GuestLantern[]>(KEYS.lanterns, []).filter(
+        (l) => l.author_user_id !== uidToDelete && !removedWorldIds.has(l.world_id),
+      ),
+    )
+    this.writeJson(
+      KEYS.entries,
+      this.readJson<StoredEntry[]>(KEYS.entries, []).filter(
+        (e) => e.owner_id !== uidToDelete && !removedWorldIds.has(e.world_id),
+      ),
+    )
+    this.writeJson(
+      KEYS.bridges,
+      this.readJson<SkyBridge[]>(KEYS.bridges, []).filter(
+        (b) => b.requester_id !== uidToDelete && !removedWorldIds.has(b.from_world_id) && !removedWorldIds.has(b.to_world_id),
+      ),
+    )
+    const guilds = this.readJson<SkyGuild[]>(KEYS.guilds, [])
+      .filter((g) => g.owner_id !== uidToDelete)
+      .map((g) => ({
+        ...g,
+        member_world_ids: g.member_world_ids.filter((id) => !removedWorldIds.has(id)),
+        members: g.members.filter((m) => m.owner_id !== uidToDelete && !removedWorldIds.has(m.world_id)),
+      }))
+      .filter((g) => g.member_world_ids.length > 0)
+    this.writeJson(KEYS.guilds, guilds)
+    this.writeJson(
+      KEYS.reports,
+      this.readJson<ContentReport[]>(KEYS.reports, []).filter((r) => r.reporter_id !== uidToDelete),
+    )
+    this.writeJson(
+      KEYS.blueprints,
+      this.readJson<BlueprintItem[]>(KEYS.blueprints, []).filter((bp) => bp.creator_id !== uidToDelete),
+    )
+    this.writeJson(
+      KEYS.orders,
+      this.readJson<TopUpOrder[]>(KEYS.orders, []).filter((o) => o.user_id !== uidToDelete),
+    )
+    this.writeJson(
+      KEYS.ledger,
+      this.readJson<Array<WalletLedgerEntry & { user_id: string }>>(KEYS.ledger, []).filter(
+        (l) => l.user_id !== uidToDelete,
+      ),
+    )
+    this.writeJson(
+      KEYS.votes,
+      this.readJson<StoredVote[]>(KEYS.votes, []).filter((v) => v.voter_id !== uidToDelete),
+    )
+    this.writeJson(
+      KEYS.redeems,
+      this.readJson<string[]>(KEYS.redeems, []).filter((k) => !k.startsWith(`${uidToDelete}::`)),
+    )
+    this.writeJson(
+      KEYS.trophies,
+      this.readJson<WorldTrophy[]>(KEYS.trophies, []).filter((t) => !removedWorldIds.has(t.world_id)),
+    )
+    this.writeJson(
+      KEYS.blueprintBuys,
+      this.readJson<string[]>(KEYS.blueprintBuys, []).filter((k) => !k.startsWith(`${uidToDelete}::`)),
+    )
+    const seasonMap = this.readJson<Record<string, SeasonProgress>>(KEYS.seasonProgress, {})
+    delete seasonMap[uidToDelete]
+    this.writeJson(KEYS.seasonProgress, seasonMap)
+    this.clearLocalDraft()
     const users = this.readJson<StoredUser[]>(KEYS.users, [])
-    this.writeJson(KEYS.users, users.filter((u) => u.id !== session.userId))
+    this.writeJson(KEYS.users, users.filter((u) => u.id !== uidToDelete))
     await this.signOut()
     return { deleted: true, worldsRemoved: removed }
   }
@@ -1981,17 +2205,24 @@ export class LocalRepository implements CloudRepository {
   async publishBlueprint(input: PublishBlueprintInput): Promise<BlueprintItem> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนลงขายแบบแปลน')
+    const title = input.title.trim()
+    if (title.length < 3 || title.length > 60) {
+      throw new Error('ชื่อแบบแปลนต้องมี 3–60 ตัวอักษร')
+    }
+    const description = input.description.trim().slice(0, 240)
+    const rawPrice = Number(input.priceGems)
+    if (!Number.isFinite(rawPrice)) throw new Error('ราคาแบบแปลนไม่ถูกต้อง')
     const check = validateSnapshot(input.snapshot, [], { unlockedItems: session.profile.unlocked_items })
     if (!check.ok) throw new Error(check.errors[0])
-    const price = Math.max(5, Math.min(2000, Math.round(input.priceGems)))
+    const price = Math.max(5, Math.min(2000, Math.round(rawPrice)))
     const list = this.ensureSeedBlueprints()
     const bp: BlueprintItem = {
       id: uid('bp'),
       creator_id: session.userId,
       creator_username: session.profile.username,
       source_world_id: input.sourceWorldId ?? null,
-      title: input.title.trim(),
-      description: input.description.trim(),
+      title,
+      description,
       kind: input.kind,
       snapshot: JSON.parse(JSON.stringify(input.snapshot)) as WorldSnapshot,
       price_gems: price,
@@ -2005,13 +2236,16 @@ export class LocalRepository implements CloudRepository {
     return bp
   }
 
-  async purchaseBlueprint(blueprintId: string): Promise<{ blueprint: BlueprintItem; gems: number }> {
+  async purchaseBlueprint(blueprintId: string, expectedPriceGems?: number): Promise<{ blueprint: BlueprintItem; gems: number }> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนซื้อแบบแปลน')
     const list = this.ensureSeedBlueprints()
     const bp = list.find((b) => b.id === blueprintId)
     if (!bp) throw new Error('Blueprint not found')
     if (bp.creator_id === session.userId) throw new Error('Cannot purchase your own blueprint')
+    if (expectedPriceGems !== undefined && Number.isFinite(expectedPriceGems) && bp.price_gems !== Math.round(expectedPriceGems)) {
+      throw new Error('Blueprint price has changed')
+    }
 
     const buys = this.readJson<string[]>(KEYS.blueprintBuys, [])
     const buyKey = `${session.userId}::${bp.id}`
