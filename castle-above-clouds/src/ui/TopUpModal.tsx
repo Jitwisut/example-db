@@ -6,10 +6,20 @@ import type { AuthSession } from '../services/repository'
 import type { TopUpOrder, TopUpPackage, WalletLedgerEntry } from '../sql/types'
 import { ErrorNote, Field } from './kit'
 
+function isAllowedCheckoutUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'https:' && (u.hostname === 'checkout.stripe.com' || u.hostname.endsWith('.stripe.com'))
+  } catch {
+    return false
+  }
+}
+
 export function TopUpTabContent({
   session,
   repoMode,
   packages = TOPUP_PACKAGES,
+  loading = false,
   onCreateCheckout,
   onOpenAuth,
   onOpenRefundPolicy,
@@ -17,6 +27,7 @@ export function TopUpTabContent({
   session: AuthSession | null
   repoMode: 'supabase' | 'local'
   packages?: TopUpPackage[]
+  loading?: boolean
   onCreateCheckout: (packageId: string) => Promise<TopUpOrder>
   onOpenAuth: () => void
   onOpenRefundPolicy: () => void
@@ -57,7 +68,13 @@ export function TopUpTabContent({
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       {successMsg ? <div className="notice notice--ok">{successMsg}</div> : null}
 
-      {packages.length === 0 && <p>{isTh ? 'ยังไม่มีแพ็กเติมเงินที่เปิดขาย' : 'No top-up packages available'}</p>}
+      {loading ? (
+        <div className="empty-state" role="status">
+          {isTh ? 'กำลังโหลดแพ็กเติมเงิน…' : 'Loading top-up packages…'}
+        </div>
+      ) : packages.length === 0 ? (
+        <p>{isTh ? 'ยังไม่มีแพ็กเติมเงินที่เปิดขาย' : 'No top-up packages available'}</p>
+      ) : null}
       <div className="gallery">
         {packages.map((pkg) => {
           const total = computePackageGems(pkg, isFirst)
@@ -89,8 +106,9 @@ export function TopUpTabContent({
                 <button
                   type="button"
                   className="btn btn--primary btn--block"
-                  disabled={busyId === pkg.id}
+                  disabled={busyId !== null}
                   onClick={async () => {
+                    if (busyId !== null) return
                     if (!session) {
                       onOpenAuth()
                       return
@@ -101,6 +119,9 @@ export function TopUpTabContent({
                     try {
                       const order = await onCreateCheckout(pkg.id)
                       if (order.checkout_url) {
+                        if (!isAllowedCheckoutUrl(order.checkout_url)) {
+                          throw new Error(isTh ? 'ลิงก์ชำระเงินไม่ปลอดภัย' : 'Untrusted checkout URL')
+                        }
                         window.location.assign(order.checkout_url)
                       } else {
                         setSuccessMsg(
@@ -188,8 +209,9 @@ export function UtilityPacksTabContent({
                 <button
                   type="button"
                   className={`btn btn--block ${canAfford && session ? 'btn--primary' : ''}`}
-                  disabled={busyKey === pack.key || (Boolean(session) && !canAfford)}
+                  disabled={busyKey !== null || (Boolean(session) && !canAfford)}
                   onClick={async () => {
+                    if (busyKey !== null) return
                     if (!session) {
                       onOpenAuth()
                       return
@@ -241,13 +263,19 @@ export function WalletHistoryTabContent({
 
   useEffect(() => {
     if (!session) return
+    let cancelled = false
     onLoadHistory()
       .then((res) => {
-        setOrders(res.orders)
-        setLedger(res.ledger)
+        if (!cancelled) {
+          setOrders(res.orders)
+          setLedger(res.ledger)
+        }
       })
       .catch(() => {})
-  }, [session, onLoadHistory])
+    return () => {
+      cancelled = true
+    }
+  }, [session?.userId, onLoadHistory])
 
   return (
     <div className="stack">
@@ -255,7 +283,7 @@ export function WalletHistoryTabContent({
         className="box stack-sm"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (!code.trim()) return
+          if (redeemBusy || !session || !code.trim()) return
           setRedeemBusy(true)
           setError('')
           setRedeemMsg('')

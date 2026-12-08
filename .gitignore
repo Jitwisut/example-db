@@ -22,6 +22,13 @@ example.db
 node_modules/
 dist/
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
 
+# Hosting / Supabase CLI local state
+.supabase/
+supabase/.temp/
+.vercel/
+.netlify/

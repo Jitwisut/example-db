@@ -1,6 +1,10 @@
 # Netlify / Cloudflare Pages response headers
+# Note: /* enforces X-Frame-Options: DENY (without frame-ancestors in /* CSP) so
+# Cloudflare Pages' additive CSP header behavior and Netlify's override behavior
+# both grant frame-ancestors https: ONLY on single-segment /embed/:slug routes.
 /*
   X-Frame-Options: DENY
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
@@ -9,7 +13,8 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-# An explicit frame-ancestors policy takes precedence over X-Frame-Options.
-# Only public island embeds allow framing by external web pages.
-/embed/*
-  Content-Security-Policy: frame-ancestors https: http:
+# Only single-segment /embed/:slug allows framing over HTTPS.
+# Per CSP Level 2+, explicit frame-ancestors overrides X-Frame-Options: DENY.
+# Client-side route guard in App.tsx also blocks framing on any non-embed route.
+/embed/:slug
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors https:

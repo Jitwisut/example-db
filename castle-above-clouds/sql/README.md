@@ -4,7 +4,7 @@
 
 | ไฟล์ | ปุ่มในเว็บ | สิ่งที่สอน |
 |---|---|---|
-| [00_schema.sql](00_schema.sql) | (ตอนเปิดหน้า) | สร้าง 5 ตาราง + FOREIGN KEY |
+| [00_schema.sql](00_schema.sql) | (ตอนเปิดหน้า) | สร้างตารางหลักของเมือง + FOREIGN KEY (`islands`, `buildings`, `decorations`, `residents`, `lanterns`, `routes`, `world_triggers`, `world_pins`, `action_log`) |
 | [01_seed_data.sql](01_seed_data.sql) | RESET | ข้อมูลเริ่มต้นของเมือง |
 | [02_select.sql](02_select.sql) | SELECT | เลือกคอลัมน์ |
 | [03_where.sql](03_where.sql) | WHERE | กรองแถว |
@@ -18,13 +18,13 @@
 | [11_sql_injection_lab.sql](11_sql_injection_lab.sql) | SQL INJECTION LAB | OR 1=1, UNION, prepared statement |
 | [12_behind_the_scenes.sql](12_behind_the_scenes.sql) | (เบื้องหลัง) | คำสั่งที่เว็บรันเองเพื่อวาดฉาก 3D |
 
-## โค้ดที่เรียกใช้ SQL (JavaScript) · `js/sql/`
+## โค้ดที่เรียกใช้ SQL (JavaScript) · `src/legacy/sql/` (Classic Demo) และ `src/sql/` (Main App)
 
 | ไฟล์ | หน้าที่ |
 |---|---|
-| [../js/sql/database.js](../js/sql/database.js) | ตัวกลางที่หน้าเว็บเรียก: `castleDb.run()`, `castleDb.query()`, `castleDb.snapshot()`, `lab.loginVulnerable()`, `lab.loginProtected()` |
-| [../js/sql/queries.js](../js/sql/queries.js) | SQL ทุกคำสั่งที่เว็บรันเอง (inspector, table guide, lab) และการต่อสตริงที่ทำให้เกิด SQL injection |
-| [../js/sql/sql-worker.js](../js/sql/sql-worker.js) | SQLite (sql.js / WebAssembly) ที่รันใน Web Worker: `open`, `run`, `query`, `export` |
+| [../src/legacy/sql/database.js](../src/legacy/sql/database.js) | ตัวกลางที่หน้า Classic เรียก: `castleDb.run()`, `castleDb.query()`, `castleDb.snapshot()`, `lab.loginVulnerable()`, `lab.loginProtected()` |
+| [../src/legacy/sql/queries.js](../src/legacy/sql/queries.js) | SQL ทุกคำสั่งที่หน้า Classic เรียกเอง (inspector, table guide, lab) และการต่อสตริงที่ทำให้เกิด SQL injection |
+| [../src/legacy/sql/sql-worker.js](../src/legacy/sql/sql-worker.js) | SQLite (sql.js / WebAssembly) ที่รันใน Web Worker แบบ self-hosted: `open`, `run`, `query`, `export` |
 
 ลำดับการทำงาน: หน้าเว็บ → `database.js` → (postMessage) → `sql-worker.js` → SQLite → ส่งแถวกลับ
 ตอนเปิดหน้า เมืองถูกสร้างจากไฟล์ `00_schema.sql` + `01_seed_data.sql` ในโฟลเดอร์นี้โดยตรง

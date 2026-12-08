@@ -179,13 +179,18 @@ export interface TriggerEventContext {
   weather?: WeatherPreset
 }
 
-export function triggerMatchesCondition(trigger: WorldTriggerRow, ctx: TriggerEventContext = {}): boolean {
+export function triggerMatchesCondition(
+  trigger: WorldTriggerRow,
+  ctx: TriggerEventContext = {},
+  ignoreCondition = false,
+): boolean {
   if (!trigger.enabled) return false
+  if (ignoreCondition) return true
   if (trigger.event_type === 'on_weather_change') {
     try {
       const cond = JSON.parse(trigger.condition_json || '{}') as { weather?: string }
-      if (cond.weather && cond.weather !== 'any' && ctx.weather && cond.weather !== ctx.weather) {
-        return false
+      if (cond.weather && cond.weather !== 'any') {
+        return Boolean(ctx.weather) && cond.weather === ctx.weather
       }
     } catch {
       // malformed JSON condition -> treat as match-any
@@ -220,12 +225,12 @@ export class TriggerRuntime {
     triggers: readonly WorldTriggerRow[],
     executor: (sql: string, trigger: WorldTriggerRow) => Promise<{ ok: boolean; error?: string }>,
     ctx: TriggerEventContext = {},
-    opts: { ignoreCooldown?: boolean; now?: number } = {},
+    opts: { ignoreCooldown?: boolean; ignoreCondition?: boolean; now?: number } = {},
   ): Promise<FiredTriggerOutcome[]> {
     if (this.executing) return []
     const now = opts.now ?? Date.now()
     const eligible = triggers.filter(
-      (t) => t.event_type === eventType && triggerMatchesCondition(t, ctx),
+      (t) => t.event_type === eventType && triggerMatchesCondition(t, ctx, Boolean(opts.ignoreCondition)),
     )
     if (eligible.length === 0) return []
 
@@ -234,8 +239,8 @@ export class TriggerRuntime {
     try {
       for (const tr of eligible) {
         const cooldownMs = Math.max(3, Number(tr.cooldown_sec) || 5) * 1000
-        const prev = this.lastFiredAt.get(tr.id) ?? 0
-        if (!opts.ignoreCooldown && now - prev < cooldownMs) {
+        const prev = this.lastFiredAt.get(tr.id)
+        if (!opts.ignoreCooldown && prev !== undefined && now - prev < cooldownMs) {
           continue
         }
         const safety = validateSafeWorldSql(tr.sql_action, 6)
@@ -244,8 +249,16 @@ export class TriggerRuntime {
           continue
         }
         this.lastFiredAt.set(tr.id, now)
-        const res = await executor(tr.sql_action, tr)
-        outcomes.push({ trigger: tr, ok: res.ok, error: res.error })
+        try {
+          const res = await executor(tr.sql_action, tr)
+          outcomes.push({ trigger: tr, ok: res.ok, error: res.error })
+        } catch (err) {
+          outcomes.push({
+            trigger: tr,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
       }
     } finally {
       this.executing = false

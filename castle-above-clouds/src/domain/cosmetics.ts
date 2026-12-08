@@ -195,14 +195,16 @@ export function canPurchaseCosmetic(
   const item = getCosmeticByKey(itemKey)
   if (!item) return { ok: false, error: 'ไม่พบไอเท็มนี้ในร้าน Stardust' }
   if (unlockedItems.includes(item.key)) return { ok: false, error: 'คุณปลดล็อกไอเท็มนี้ไปแล้ว' }
+  const safeBalance = Number.isFinite(balance) ? balance : 0
+  const safeGems = Number.isFinite(gemsBalance) ? gemsBalance : 0
   if (item.currency === 'gems') {
-    if (gemsBalance < item.cost) {
-      return { ok: false, error: `Astral Gems ไม่พอ (ต้องการ ${item.cost} 💎, มีอยู่ ${gemsBalance} 💎)` }
+    if (safeGems < item.cost) {
+      return { ok: false, error: `Astral Gems ไม่พอ (ต้องการ ${item.cost} 💎, มีอยู่ ${safeGems} 💎)` }
     }
     return { ok: true, item }
   }
-  if (balance < item.cost) {
-    return { ok: false, error: `Stardust ไม่พอ (ต้องการ ${item.cost} ✨, มีอยู่ ${balance} ✨)` }
+  if (safeBalance < item.cost) {
+    return { ok: false, error: `Stardust ไม่พอ (ต้องการ ${item.cost} ✨, มีอยู่ ${safeBalance} ✨)` }
   }
   return { ok: true, item }
 }
@@ -219,29 +221,129 @@ const COSMETIC_BY_WEATHER = new Map<string, CosmeticItem>(
 const COSMETIC_BY_BIOME = new Map<string, CosmeticItem>(
   STARDUST_SHOP.filter((c) => c.category === 'biome').map((c) => [c.kind.toLowerCase(), c]),
 )
-const COSMETIC_BY_LITERAL = new Map<string, CosmeticItem>(
-  STARDUST_SHOP.flatMap((c) => [
-    [c.kind.toLowerCase(), c],
-    [c.key.toLowerCase(), c],
-  ]),
-)
+const COSMETIC_BY_LITERAL = new Map<string, CosmeticItem[]>()
+for (const c of STARDUST_SHOP) {
+  for (const alias of [c.kind.toLowerCase(), c.key.toLowerCase()]) {
+    const list = COSMETIC_BY_LITERAL.get(alias) ?? []
+    if (!list.some((existing) => existing.key === c.key)) {
+      list.push(c)
+    }
+    COSMETIC_BY_LITERAL.set(alias, list)
+  }
+}
+
+/** Extract single-quoted SQL string literals and scrubbed skeleton per SQL statement */
+function extractSqlStatementsWithLiterals(rawSql: string): Array<{ literals: string[]; scrubbed: string }> {
+  const statements: Array<{ literals: string[]; scrubbed: string }> = []
+  let literals: string[] = []
+  let scrubbed = ''
+  let i = 0
+  const n = rawSql.length
+
+  while (i < n) {
+    const ch = rawSql[i]
+    const next = rawSql[i + 1]
+
+    if (ch === '-' && next === '-') {
+      i += 2
+      while (i < n && rawSql[i] !== '\n') i++
+      scrubbed += ' '
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < n && !(rawSql[i] === '*' && rawSql[i + 1] === '/')) i++
+      i = i < n ? i + 2 : n
+      scrubbed += ' '
+      continue
+    }
+    if (ch === '"' || ch === '`' || ch === '[') {
+      const close = ch === '[' ? ']' : ch
+      scrubbed += ch
+      i++
+      while (i < n) {
+        scrubbed += rawSql[i]
+        if (rawSql[i] === close) {
+          if (close !== ']' && rawSql[i + 1] === close) {
+            scrubbed += rawSql[i + 1]
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (ch === "'") {
+      i++
+      let val = ''
+      while (i < n) {
+        if (rawSql[i] === "'") {
+          if (rawSql[i + 1] === "'") {
+            val += "'"
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        val += rawSql[i]
+        i++
+      }
+      literals.push(val)
+      scrubbed += "''"
+      continue
+    }
+    if (ch === ';') {
+      const s = scrubbed.trim()
+      if (s || literals.length > 0) statements.push({ literals, scrubbed: s })
+      literals = []
+      scrubbed = ''
+      i++
+      continue
+    }
+
+    scrubbed += ch
+    i++
+  }
+
+  const s = scrubbed.trim()
+  if (s || literals.length > 0) statements.push({ literals, scrubbed: s })
+  return statements
+}
 
 /**
  * Scan single-quoted SQL string literals for locked cosmetic identifiers
  * (used for early validation of Living Trigger SQL and Magic Wand output).
+ * Disambiguates shared short literals like `'crystal'` (`roof:crystal` vs `biome:crystal`) per statement.
  */
 export function findLockedCosmeticsInSql(
   rawSql: string,
   unlockedItems: readonly string[] = [],
 ): CosmeticItem[] {
   const found = new Map<string, CosmeticItem>()
-  const literalRegex = /'((?:''|[^'])*)'/g
-  let match: RegExpExecArray | null
-  while ((match = literalRegex.exec(rawSql)) !== null) {
-    const val = match[1].replace(/''/g, "'").trim().toLowerCase()
-    const item = COSMETIC_BY_LITERAL.get(val)
-    if (item && !isItemUnlocked(item.key, unlockedItems)) {
-      found.set(item.key, item)
+  const statements = extractSqlStatementsWithLiterals(rawSql)
+
+  for (const stmt of statements) {
+    const hasBiomeCtx = /\b(?:world_meta|biome)\b/i.test(stmt.scrubbed)
+    const hasRoofCtx = /\b(?:buildings|roof_color)\b/i.test(stmt.scrubbed)
+
+    for (const rawLit of stmt.literals) {
+      const val = rawLit.trim().toLowerCase()
+      const candidates = COSMETIC_BY_LITERAL.get(val)
+      if (!candidates || candidates.length === 0) continue
+
+      for (const item of candidates) {
+        if (candidates.length > 1) {
+          if (item.category === 'biome' && hasRoofCtx && !hasBiomeCtx) continue
+          if (item.category === 'roof' && hasBiomeCtx && !hasRoofCtx) continue
+        }
+        if (!isItemUnlocked(item.key, unlockedItems)) {
+          found.set(item.key, item)
+        }
+      }
     }
   }
   return Array.from(found.values())

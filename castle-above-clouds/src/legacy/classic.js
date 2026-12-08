@@ -1,390 +1,9 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Castle Above Clouds — SQL World</title>
-<meta name="description" content="A real-time PBR floating castle-town whose buildings, windows and lanterns are rows in a live SQLite database." />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Fraunces:opsz,wght@9..144,300;9..144,500&family=IBM+Plex+Sans+Thai:wght@400;500&display=swap" rel="stylesheet" />
-<style>
-:root{
-  --ink:#ece6da; --ink-soft:#c8c3b8; --muted:#8f97aa; --warm:#f2c27b; --warm-2:#ffb66a;
-  --glass:rgba(9,13,25,.58); --glass-2:rgba(12,17,32,.78); --line:rgba(236,230,218,.14); --line-2:rgba(236,230,218,.26);
-  --mono:'Geist Mono',ui-monospace,Menlo,monospace; --serif:'Fraunces',Georgia,serif; --thai:'IBM Plex Sans Thai',system-ui,sans-serif;
-}
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;overflow:hidden;background:#070b16;color:var(--ink);font-family:var(--mono);-webkit-font-smoothing:antialiased}
-button,input,textarea{font:inherit;color:inherit}
-button{cursor:pointer}
-:focus-visible{outline:1px solid var(--warm);outline-offset:3px}
-#scene{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
-.ui{position:fixed;z-index:5}
-
-/* ---------- editorial identity ---------- */
-.brand{top:30px;left:40px;display:flex;flex-direction:column;gap:7px;pointer-events:none}
-.brand-title{font-size:12px;letter-spacing:.42em;font-weight:500}
-.brand-sub{font-size:10px;letter-spacing:.32em;color:var(--muted)}
-.brand-sql{margin-top:10px;font-size:10px;letter-spacing:.2em;color:var(--warm);opacity:.85;display:flex;align-items:center;gap:8px}
-.brand-sql::before{content:'';width:18px;height:1px;background:var(--warm);opacity:.7}
-.badge{top:28px;right:40px;font-size:10px;letter-spacing:.28em;padding:8px 12px;border:1px solid var(--line-2);border-radius:999px;background:rgba(9,13,25,.35);backdrop-filter:blur(6px);display:flex;align-items:center;gap:9px}
-.badge i{width:6px;height:6px;border-radius:50%;background:var(--warm);box-shadow:0 0 10px var(--warm);animation:pulse 3.2s ease-in-out infinite}
-@keyframes pulse{50%{opacity:.35}}
-.hero{left:40px;top:50%;transform:translateY(-46%);max-width:520px;transition:opacity .7s ease,transform .7s ease}
-.hero h1{margin:0;font-family:var(--serif);font-size:clamp(44px,5.6vw,84px);line-height:.98;letter-spacing:-.025em;font-variation-settings:'opsz' 144}
-.hero h1 .l{display:block;font-weight:300}
-.hero h1 .m{display:block;font-weight:500;font-style:italic}
-.hero p{margin:28px 0 0;max-width:400px;font-family:var(--serif);font-weight:300;font-size:16px;line-height:1.62;color:var(--ink-soft);text-shadow:0 1px 18px rgba(4,7,15,.8)}
-.explore{margin-top:30px;display:inline-flex;align-items:center;gap:14px;padding:12px 18px 12px 20px;font-size:11px;letter-spacing:.24em;background:rgba(242,194,123,.08);border:1px solid rgba(242,194,123,.45);border-radius:2px;transition:background .25s,border-color .25s,transform .25s}
-.explore:hover{background:rgba(242,194,123,.16);border-color:var(--warm)}
-.explore span{transition:transform .25s}
-.explore:hover span{transform:translateX(4px)}
-body.sql-mode .hero{opacity:0;transform:translate(-24px,-46%);pointer-events:none}
-body.lab-mode .sql,body.lab-mode .hero,body.lab-mode .hud{opacity:0!important;pointer-events:none!important}
-.telemetry{right:40px;bottom:34px;text-align:right;font-size:10px;line-height:1.9;letter-spacing:.14em;color:var(--muted);pointer-events:none}
-.telemetry b{color:var(--ink);font-weight:400}
-.credit{right:14px;top:50%;transform:translateY(-50%) rotate(180deg);writing-mode:vertical-rl;font-size:9px;letter-spacing:.42em;color:var(--muted);pointer-events:none;opacity:.8}
-.controls{left:40px;bottom:30px;display:flex;gap:6px}
-.controls button{width:38px;height:38px;display:grid;place-items:center;border:1px solid var(--line);background:rgba(9,13,25,.4);backdrop-filter:blur(6px);border-radius:50%;transition:border-color .2s,background .2s}
-.controls button:hover{border-color:var(--line-2);background:rgba(20,26,44,.6)}
-.controls button[aria-pressed=true]{border-color:rgba(242,194,123,.6);color:var(--warm)}
-.controls svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.4}
-
-/* ---------- SQL layer ---------- */
-.sql{left:40px;top:104px;width:392px;max-height:calc(100vh - 170px);display:flex;flex-direction:column;background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(14px) saturate(120%);border-radius:4px;box-shadow:0 30px 80px -30px rgba(0,0,0,.7);opacity:0;transform:translateY(10px);pointer-events:none;transition:opacity .45s ease,transform .45s ease}
-body.sql-mode .sql{opacity:1;transform:none;pointer-events:auto}
-.sql header{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line);font-size:10px;letter-spacing:.2em;color:var(--muted)}
-.sql header .act{display:flex;gap:4px}
-.icon-btn{width:26px;height:26px;display:grid;place-items:center;background:none;border:1px solid transparent;border-radius:3px;color:var(--muted)}
-.icon-btn:hover{border-color:var(--line);color:var(--ink)}
-.icon-btn svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.5}
-.sql header,.cats{flex-shrink:0}
-.cats{display:flex;flex-direction:column;gap:7px;padding:12px 14px 4px}
-.cat-group{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.cat-group>span{flex-basis:100%;font-family:var(--thai);font-size:10.5px;color:var(--muted);letter-spacing:.02em;margin-bottom:1px}
-.cats button{font-size:10px;letter-spacing:.08em;padding:6px 8px;border:1px solid var(--line);background:none;border-radius:2px;color:var(--ink-soft);transition:all .2s}
-.cats button:hover{border-color:var(--line-2);color:var(--ink)}
-.cats button[aria-pressed=true]{border-color:rgba(242,194,123,.6);color:var(--warm);background:rgba(242,194,123,.07)}
-.cats button.color{background:linear-gradient(90deg,rgba(255,59,48,.16),rgba(48,209,88,.14),rgba(47,123,255,.18));border-color:rgba(160,180,255,.35);color:var(--ink)}
-.cats button.lab-btn{flex:1;color:#e9a39a;border-color:rgba(233,163,154,.3)}
-.cats button.guide-btn{flex:1;color:#bcd2ff;border-color:rgba(188,210,255,.32)}
-.chips{display:flex;flex-wrap:wrap;gap:5px;margin:-2px 0 12px}
-.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 9px 5px 6px;font-size:10.5px;letter-spacing:.04em;border:1px solid var(--line);border-radius:999px;background:rgba(3,6,14,.45);color:var(--ink);transition:border-color .2s,background .2s}
-.chip:hover{border-color:var(--line-2);background:rgba(20,26,44,.7)}
-.chip i,.sw{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c),inset 0 0 0 1px rgba(255,255,255,.25);flex-shrink:0;vertical-align:-1px}
-.sw.sq{border-radius:2px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
-.sw.off{opacity:.3;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
-.dock{padding:12px 14px 14px;overflow:auto;min-height:0}
-.sql.collapsed .cats,.sql.collapsed .dock{display:none}
-.dock-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.dock-head b{font-family:var(--serif);font-size:26px;font-weight:500;letter-spacing:-.01em}
-.dock-head span{font-size:9px;letter-spacing:.2em;color:var(--muted)}
-.th{margin:8px 0 12px;font-family:var(--thai);font-size:13px;line-height:1.65;color:var(--ink-soft)}
-textarea#sqlInput{width:100%;min-height:96px;resize:vertical;padding:11px 12px;background:rgba(3,6,14,.55);border:1px solid var(--line);border-radius:3px;font-family:var(--mono);font-size:12.5px;line-height:1.6;color:#f3e7cf;outline:none;tab-size:2}
-textarea#sqlInput:focus{border-color:rgba(242,194,123,.5)}
-.row{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
-.btn{font-size:10px;letter-spacing:.2em;padding:9px 13px;border:1px solid var(--line-2);background:none;border-radius:2px;transition:all .2s}
-.btn:hover{border-color:var(--ink-soft)}
-.btn.run{background:var(--warm);border-color:var(--warm);color:#1d1408;font-weight:500}
-.btn.run:hover{background:#ffd393}
-.btn.run.ready{animation:runReady 1.4s ease-in-out infinite}
-@keyframes runReady{0%,100%{box-shadow:0 0 0 0 rgba(242,194,123,.55)}50%{box-shadow:0 0 0 7px rgba(242,194,123,0)}}
-.chip[aria-pressed=true]{border-color:var(--warm);background:rgba(242,194,123,.12)}
-.btn:disabled{opacity:.45;cursor:progress}
-.status{margin-top:10px;font-size:10.5px;letter-spacing:.06em;line-height:1.6;color:var(--muted);min-height:16px}
-.status b{color:var(--warm);font-weight:500}
-.status.err{color:#f0a49a}
-.explain,.textview{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:3px;background:rgba(3,6,14,.4);font-size:11px;line-height:1.65;color:var(--ink-soft)}
-.explain{font-family:var(--thai);font-size:12.5px}
-.textview table{border-collapse:collapse;width:100%}
-.textview th,.textview td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
-.textview th{color:var(--muted);font-weight:400}
-.textview .scroll{overflow:auto;max-height:200px}
-.textview .cap{font-size:9.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:6px}
-.link{background:none;border:none;padding:0;color:var(--warm);text-decoration:underline;text-underline-offset:3px;font-size:10.5px}
-.hud{top:30px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.24em;padding:8px 14px;border:1px solid rgba(242,194,123,.35);background:rgba(9,13,25,.5);backdrop-filter:blur(6px);border-radius:2px;color:var(--warm);opacity:0;transition:opacity .4s;pointer-events:none}
-.hud.on{opacity:1}
-
-/* labels projected from 3D */
-#labels{position:fixed;inset:0;pointer-events:none;z-index:4}
-.tag{position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:nowrap;font-size:10.5px;letter-spacing:.08em;padding:5px 8px;border-left:2px solid rgba(242,194,123,.85);background:rgba(8,11,22,.78);backdrop-filter:blur(4px);color:var(--ink);transition:opacity .35s;box-shadow:0 6px 18px -8px rgba(0,0,0,.8)}
-.tag small{display:block;color:var(--ink-soft);font-size:9.5px;letter-spacing:.06em;margin-top:2px}
-.tag .sw{margin-right:5px}
-.tag.lamp{font-size:9.5px;padding:3px 6px 3px 5px;border-left-width:0;border-radius:999px;background:rgba(8,11,22,.7);display:flex;align-items:center;gap:0}
-.tag.lamp .sw{width:9px;height:9px;margin-right:4px}
-.tag.rank{border-left-color:#bcd2ff}
-.tag.group{font-family:var(--serif);font-size:20px;letter-spacing:0;padding:2px 10px 4px;border-left:2px solid var(--gc,#f2c27b)}
-.tag.group small{font-family:var(--mono);font-size:9px;letter-spacing:.16em}
-.tag.ghost{border-left-color:#8f97aa;color:var(--muted)}
-.tag.delta{border-left-color:#ffd393;color:#ffe2b0}
-.tag.dim{opacity:.0}
-#tooltip{position:fixed;z-index:8;pointer-events:none;font-size:10px;letter-spacing:.08em;line-height:1.6;padding:8px 10px;background:var(--glass-2);border:1px solid var(--line);border-radius:3px;backdrop-filter:blur(8px);max-width:320px}
-#tooltip b{color:var(--warm);font-weight:500}
-#inspector{position:fixed;z-index:7;width:260px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--line);border-radius:3px;backdrop-filter:blur(10px);font-size:10.5px;line-height:1.7}
-#inspector header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;letter-spacing:.16em;color:var(--muted);font-size:9.5px}
-#inspector h3{margin:0 0 6px;font-family:var(--serif);font-weight:500;font-size:19px;letter-spacing:0;color:var(--ink)}
-#inspector dl{display:grid;grid-template-columns:auto 1fr;gap:1px 12px;margin:0}
-#inspector dt{color:var(--muted)}
-#inspector dd{margin:0;color:var(--ink)}
-#inspector .sub{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);color:var(--ink-soft);font-family:var(--thai),var(--mono)}
-#inspector code{display:block;margin-top:4px;font-family:var(--mono);font-size:10px;color:#f3e7cf;word-break:break-word}
-#inspector h3 .sw{width:13px;height:13px;vertical-align:1px;margin-right:2px}
-[hidden]{display:none!important}
-
-/* ---------- table guide (คู่มือตาราง) ---------- */
-#guide{position:fixed;inset:0;z-index:12;background:rgba(5,8,17,.72);backdrop-filter:blur(10px);overflow:auto;padding:36px 40px 60px}
-#guide .wrap{max-width:1120px;margin:0 auto}
-#guide .top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:22px}
-#guide .kick{font-size:10px;letter-spacing:.3em;color:var(--warm)}
-#guide h2{margin:6px 0 0;font-family:var(--serif);font-weight:500;font-size:38px;letter-spacing:-.01em}
-#guide .lead{margin:10px 0 0;max-width:640px;font-family:var(--thai);font-size:14px;line-height:1.7;color:var(--ink-soft)}
-#guide .close{flex-shrink:0;font-size:10px;letter-spacing:.2em;padding:9px 13px;border:1px solid var(--line-2);background:rgba(9,13,25,.6);border-radius:2px}
-#guide .close:hover{border-color:var(--ink-soft)}
-#guide .tabs{display:flex;gap:4px;margin:0 0 18px;border-bottom:1px solid var(--line)}
-#guide .tabs button{font-size:10.5px;letter-spacing:.14em;padding:10px 14px;background:none;border:none;border-bottom:2px solid transparent;color:var(--muted);margin-bottom:-1px}
-#guide .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--warm)}
-#guide .tabs button span{font-family:var(--thai);letter-spacing:0;margin-left:6px}
-#guide h3{margin:26px 0 10px;font-family:var(--thai);font-weight:500;font-size:15px;color:var(--ink);display:flex;align-items:baseline;gap:10px}
-#guide h3 small{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--muted);font-weight:400}
-.gcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.gcard{background:var(--glass-2);border:1px solid var(--line);border-radius:4px;padding:14px 15px 13px;display:flex;flex-direction:column;gap:8px;min-width:0}
-.gcard.t{border-top:2px solid var(--tc,#f2c27b)}
-.gcard header{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
-.gcard header b{font-family:var(--serif);font-weight:500;font-size:20px;letter-spacing:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.gcard header span{font-size:9.5px;letter-spacing:.16em;color:var(--muted);white-space:nowrap}
-.gcard p{margin:0;font-family:var(--thai);font-size:12.5px;line-height:1.6;color:var(--ink-soft)}
-.gcard .scene{font-family:var(--thai);font-size:12px;color:#bcd2ff}
-.cols{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:11px;line-height:1.55;margin:2px 0}
-.cols dt{color:var(--ink)}
-.cols dt.pk::after{content:' PK';color:var(--warm);font-size:9px;letter-spacing:.1em}
-.cols dd{margin:0;color:var(--muted);min-width:0}
-.rels{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:6px 18px;margin:0;padding:0;list-style:none;font-size:11.5px;line-height:1.6}
-.rels li{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--line);border-radius:3px;background:rgba(9,13,25,.5)}
-.rels code{font-family:var(--mono);color:var(--ink)}
-.rels span{font-family:var(--thai);color:var(--muted);font-size:12px}
-.gcard .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:4px}
-.gcard .acts button{font-size:9.5px;letter-spacing:.14em;padding:6px 9px;border:1px solid var(--line-2);background:none;border-radius:2px}
-.gcard .acts button:hover{border-color:var(--warm);color:var(--warm)}
-.trow{display:grid;grid-template-columns:92px 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line);font-size:11px;line-height:1.6}
-.trow>b{font-weight:400;font-size:10px;letter-spacing:.08em;color:var(--tc,#f2c27b);padding-top:1px}
-.trow>b small{display:block;color:var(--muted);letter-spacing:.04em;font-size:9.5px}
-.trow>div{color:var(--ink-soft);min-width:0}
-.trow .none{color:var(--muted);font-style:italic}
-.pill{display:inline-flex;align-items:center;gap:5px;padding:1px 7px 1px 5px;margin:1px 4px 2px 0;border:1px solid var(--line);border-radius:999px;font-size:10.5px;white-space:nowrap}
-.flagrow{display:flex;gap:6px;flex-wrap:wrap}
-.flag{font-size:9px;letter-spacing:.16em;padding:3px 6px;border-radius:2px;border:1px solid var(--line-2);color:var(--muted)}
-.flag.del{color:#f0a49a;border-color:rgba(240,164,154,.4)}
-.flag.new{color:#ffe2b0;border-color:rgba(255,211,147,.45)}
-.gcard.deleted{opacity:.62}
-.island-head{display:flex;align-items:baseline;gap:12px;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-.island-head b{font-family:var(--serif);font-weight:500;font-size:22px}
-.island-head span{font-size:10px;letter-spacing:.14em;color:var(--muted)}
-.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:10px;letter-spacing:.08em;color:var(--muted);margin-top:4px}
-.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--tc);margin-right:6px;vertical-align:-1px}
-body.lab-mode #guide,body.lab-mode #labels{display:none!important}
-
-/* ---------- lab (inside the round tower) ---------- */
-#veil{position:fixed;inset:0;background:#05070d;opacity:0;pointer-events:none;z-index:9;transition:opacity .9s ease}
-#veil.on{opacity:1}
-.lab{right:56px;top:50%;transform:translateY(-50%);width:400px;max-height:calc(100vh - 120px);overflow:auto;background:rgba(14,10,12,.72);border:1px solid rgba(233,163,154,.28);border-radius:4px;backdrop-filter:blur(14px);padding:16px 18px 18px;z-index:6}
-.lab h2{margin:0;font-family:var(--serif);font-weight:500;font-size:26px}
-.lab .kick{font-size:9.5px;letter-spacing:.24em;color:#e9a39a;margin-bottom:6px}
-.lab .th{margin:8px 0 12px}
-.mode{display:flex;border:1px solid var(--line);border-radius:2px;margin-bottom:12px}
-.mode button{flex:1;padding:8px;font-size:10px;letter-spacing:.2em;background:none;border:none;color:var(--muted)}
-.mode button[aria-pressed=true]{background:rgba(233,163,154,.14);color:#f3c1b9}
-.mode button.safe[aria-pressed=true]{background:rgba(140,200,180,.14);color:#a9e2cf}
-.lab label{display:block;font-size:9.5px;letter-spacing:.2em;color:var(--muted);margin-top:8px}
-.lab input{width:100%;margin-top:4px;padding:9px 10px;background:rgba(3,4,10,.55);border:1px solid var(--line);border-radius:2px;font-family:var(--mono);font-size:12px;outline:none}
-.lab input:focus{border-color:rgba(242,194,123,.5)}
-.presets{display:flex;gap:6px 10px;margin-top:8px;font-size:10px;color:var(--muted);align-items:center;flex-wrap:wrap}
-.leak{margin-top:8px;max-height:190px;overflow:auto;border:1px solid var(--line);border-radius:2px}
-.leak table{border-collapse:collapse;width:100%;font-size:11px}
-.leak th,.leak td{text-align:left;padding:4px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-.leak th{color:var(--muted);font-weight:400;font-size:9.5px;letter-spacing:.14em;position:sticky;top:0;background:#120d10}
-.leak td.secret{color:#ff8a78;background:rgba(255,90,60,.12);font-weight:500}
-.leak .cap{font-size:9.5px;letter-spacing:.18em;padding:6px 8px;color:#f3c1b9;background:rgba(233,163,154,.08)}
-.leak.safe .cap{color:#a9e2cf;background:rgba(169,226,207,.06)}
-.assembled{margin-top:12px;padding:10px 12px;background:rgba(3,4,10,.6);border:1px solid var(--line);border-radius:3px;font-size:11.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
-.assembled .inp{color:#ffcf8a;background:rgba(255,190,110,.12);border-radius:2px}
-.assembled .ph{color:#a9e2cf}
-.assembled .cm{color:#6f7486;text-decoration:line-through}
-.bound{margin-top:6px;font-size:10.5px;color:#a9e2cf}
-.verdict{margin-top:12px;padding:10px 12px;border-radius:3px;border:1px solid var(--line)}
-.verdict strong{display:block;font-size:11px;letter-spacing:.22em}
-.verdict.ok{border-color:rgba(242,194,123,.5);background:rgba(242,194,123,.08)}
-.verdict.ok strong{color:var(--warm)}
-.verdict.no{border-color:rgba(169,226,207,.4);background:rgba(169,226,207,.06)}
-.verdict.no strong{color:#a9e2cf}
-.verdict.err strong{color:#f0a49a}
-.verdict .rows{margin-top:6px;font-size:10.5px;color:var(--ink-soft)}
-.verdict p{margin:6px 0 0;font-family:var(--thai);font-size:12.5px;line-height:1.6;color:var(--ink-soft)}
-
-#loading{position:fixed;inset:0;display:grid;place-items:center;z-index:20;background:#070b16;transition:opacity 1.2s ease}
-#loading.done{opacity:0;pointer-events:none}
-#loading div{font-size:10px;letter-spacing:.4em;color:var(--muted)}
-#selftest{position:fixed;left:0;bottom:0;max-width:40vw;max-height:40vh;overflow:auto;z-index:30;background:#000c;color:#9f9;font-size:10px;margin:0;padding:6px}
-
-@media (max-width:860px){
-  .brand{left:20px;top:20px}.badge{right:20px;top:18px;font-size:9px}
-  .hero{left:20px;right:20px;top:auto;bottom:100px;transform:none;max-width:none}
-  body.sql-mode .hero{transform:translateY(20px)}
-  .hero h1{font-size:44px}.hero p{font-size:14px;max-width:none}
-  .telemetry{display:none}.credit{display:none}
-  .controls{left:20px;bottom:20px}
-  .sql{left:12px;right:12px;width:auto;top:auto;bottom:70px;max-height:56vh}
-  .lab{left:12px;right:12px;width:auto;top:auto;bottom:12px;transform:none;max-height:62vh}
-  #guide{padding:20px 16px 50px}
-  .badge{display:none}
-  #guide h2{font-size:28px}
-  .gcards{grid-template-columns:1fr}
-  .hero .row2{flex-direction:column;align-items:flex-start}
-}
-.hero .row2{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:30px}
-.hero .row2 .explore{margin-top:0}
-.explore.alt{background:rgba(188,210,255,.06);border-color:rgba(188,210,255,.4)}
-.explore.alt:hover{background:rgba(188,210,255,.14);border-color:#bcd2ff}
-@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation:none!important}}
-</style>
-<script type="importmap">
-{ "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-} }
-</script>
-</head>
-<body>
-<canvas id="scene" aria-label="Floating castle-town above the clouds. Drag to orbit, scroll to zoom."></canvas>
-<div id="labels"></div>
-
-<header class="ui brand">
-  <div class="brand-title">CASTLE ABOVE CLOUDS</div>
-  <div class="brand-sub">A DREAM IN THE SKY · REBUILT</div>
-  <div class="brand-sql">SQL WORLD / EXPLORE DATABASE</div>
-</header>
-<div class="ui badge"><i></i>REAL-TIME PBR SCENE</div>
-
-<section class="ui hero" id="hero">
-  <h1><span class="l">Above the clouds,</span><span class="m">there lives a castle.</span></h1>
-  <p>Drift slowly around eaves and towers, timber walkways and floating cottages. Moonlight skims the stone walls, and warm lamps come on in rooms where people live.</p>
-  <div class="row2">
-    <button class="explore" id="exploreBtn">EXPLORE SQL <span aria-hidden="true">→</span></button>
-    <button class="explore alt" id="guideHeroBtn">TABLE GUIDE · คู่มือตาราง</button>
-  </div>
-</section>
-
-<aside class="ui sql" id="sqlPanel" aria-label="SQL explorer">
-  <header>
-    <span>SQL WORLD / EXPLORE DATABASE</span>
-    <span class="act">
-      <button class="icon-btn" id="collapseBtn" aria-label="Collapse SQL panel" aria-expanded="true"><svg viewBox="0 0 16 16"><path d="M3 10l5-5 5 5"/></svg></button>
-      <button class="icon-btn" id="leaveBtn" aria-label="Leave SQL mode"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
-    </span>
-  </header>
-  <nav class="cats" id="cats" aria-label="SQL categories"></nav>
-  <div class="dock">
-    <div class="dock-head"><b id="catName">SELECT</b><span id="catTag"></span></div>
-    <p class="th" id="catThai"></p>
-    <div class="chips" id="chips" hidden></div>
-    <div class="chips" id="joinChips" hidden></div>
-    <div class="chips" id="insertChips" hidden></div>
-    <textarea id="sqlInput" spellcheck="false" autocomplete="off" aria-label="SQL query"></textarea>
-    <div class="row">
-      <button class="btn run" id="runBtn">RUN</button>
-      <button class="btn" id="exportDbBtn">SAVE .DB</button>
-      <button class="btn" id="resetBtn">RESET</button>
-      <button class="btn" id="explainBtn" aria-expanded="false">EXPLAIN</button>
-    </div>
-    <div class="status" id="status" role="status" aria-live="polite"></div>
-    <div class="explain" id="explain" hidden></div>
-    <div class="textview" id="textview" hidden></div>
-  </div>
-</aside>
-
-<div class="ui hud" id="hud" aria-live="polite"></div>
-<div class="ui telemetry">Coordinates <b>32.7° N · 118.4° E</b><br>Moonlight · Breeze · Cloud layer 1,200 m</div>
-<div class="ui credit">STYLIZED WEB THREE.JS</div>
-<div class="ui controls" role="toolbar" aria-label="Camera">
-  <button id="zoomIn" aria-label="Zoom in"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
-  <button id="zoomOut" aria-label="Zoom out"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
-  <button id="resetCam" aria-label="Reset camera"><svg viewBox="0 0 16 16"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.3"/><path d="M3 2.5v3h3"/></svg></button>
-  <button id="orbitBtn" aria-label="Toggle auto orbit" aria-pressed="true"><svg viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="6" ry="2.6"/><circle cx="8" cy="8" r="1.4"/></svg></button>
-  <button id="lampTagBtn" aria-label="Show lantern ids and colours" title="ป้ายบอกตะเกียง (id + สี)" aria-pressed="false"><svg viewBox="0 0 16 16"><path d="M6 13h4M6.5 11h3"/><path d="M8 2.2a3.8 3.8 0 0 0-2.2 6.9c.4.3.7.8.7 1.3V11h3v-.6c0-.5.3-1 .7-1.3A3.8 3.8 0 0 0 8 2.2z"/></svg></button>
-</div>
-
-<section id="guide" hidden aria-label="Table guide">
-  <div class="wrap">
-    <div class="top">
-      <div>
-        <div class="kick">DATABASE GUIDE · คู่มือตาราง</div>
-        <h2>What lives in each table</h2>
-        <p class="lead">ฐานข้อมูลของเมืองนี้มี 5 ตาราง ทุกอย่างในฉากคือแถวในตาราง หน้านี้อ่านข้อมูลจาก SQLite จริงทุกครั้งที่เปิด ถ้ารัน INSERT / UPDATE / DELETE แล้ว ข้อมูลตรงนี้จะเปลี่ยนตาม</p>
-      </div>
-      <button class="close" id="guideClose">CLOSE ✕</button>
-    </div>
-    <div class="tabs" role="tablist">
-      <button role="tab" id="gTabTables" aria-selected="true">TABLES<span>ตารางทั้งหมด</span></button>
-      <button role="tab" id="gTabBuildings" aria-selected="false">BY BUILDING<span>แต่ละตึกมีข้อมูลอะไร</span></button>
-    </div>
-    <div id="guideBody"></div>
-  </div>
-</section>
-
-<div id="tooltip" hidden></div>
-<aside id="inspector" hidden aria-live="polite"></aside>
-
-<section class="ui lab" id="lab" hidden aria-label="SQL injection lab">
-  <div class="kick">SQL INJECTION LAB · MOON TOWER</div>
-  <h2>Castle access terminal</h2>
-  <p class="th">ห้องทดลองนี้ใช้ฐานข้อมูลจำลองแยกต่างหากในเบราว์เซอร์ บัญชีทั้งหมดเป็นของสมมติ ลองใส่ข้อมูลเดียวกันในโหมด VULNERABLE และ PROTECTED แล้วดูว่าประตูตอบสนองต่างกันอย่างไร</p>
-  <div class="mode" role="group" aria-label="Query mode">
-    <button id="modeVuln" aria-pressed="true">VULNERABLE</button>
-    <button id="modeSafe" class="safe" aria-pressed="false">PROTECTED</button>
-  </div>
-  <label>USERNAME<input id="labUser" value="warden" autocomplete="off" spellcheck="false" /></label>
-  <label>PASSWORD<input id="labPass" value="" autocomplete="off" spellcheck="false" placeholder="try an input…" /></label>
-  <div class="presets">TRY
-    <button class="link" id="presetValid">valid login</button>
-    <button class="link" id="presetInject">bypass · OR 1=1</button>
-    <button class="link" id="presetUnion">UNION · passwords</button>
-    <button class="link" id="presetVault">UNION · vault</button>
-  </div>
-  <div class="row"><button class="btn run" id="labRun">TEST LOGIN</button><button class="btn" id="labReset">RESET LAB</button><button class="btn" id="labExit">EXIT LAB</button></div>
-  <div class="assembled" id="labSql"></div>
-  <div class="bound" id="labBound" hidden></div>
-  <div class="verdict" id="labVerdict" hidden></div>
-</section>
-<div id="veil"></div>
-<div id="loading"><div>RAISING THE CASTLE…</div></div>
-<pre id="selftest" hidden></pre>
-
-<script>
-/* Loading watchdog (classic script, so it runs even if the module below fails).
-   The overlay is only removed by the module's last line; if a module or CDN file fails
-   to load or throws, show the reason instead of "RAISING THE CASTLE…" forever. */
-(() => {
-  const box = () => document.querySelector('#loading div')
-  const show = msg => {
-    const el = document.getElementById('loading')
-    if (!el || el.classList.contains('done')) return
-    const d = box(); d.style.cssText = 'max-width:min(560px,90vw);line-height:1.9;letter-spacing:.12em;text-align:center;color:#f0a49a'
-    d.innerHTML = 'THE CASTLE COULD NOT RISE<br><span style="color:#9aa6c4;letter-spacing:.04em">' + String(msg).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]) +
-      '<br><br>Reload without cache: Safari ⌥⌘R · Chrome ⇧⌘R — and check your internet (Three.js and sql.js load from cdn.jsdelivr.net).</span>'
-  }
-  addEventListener('error', e => {
-    const t = e.target
-    if (t && t !== window && (t.src || t.href)) show('Could not load ' + (t.src || t.href))
-    else show(e.message || 'script error')
-  }, true)
-  setTimeout(() => {
-    if (window.__castleModuleRan) return
-    const pending = performance.getEntriesByType('resource').filter(r => /cdn\.jsdelivr|\/js\//.test(r.name) && !r.responseEnd).map(r => r.name)
-    show('Scripts did not finish loading after 15 s.' + (pending.length ? ' Waiting for: ' + pending.join(', ') : ''))
-  }, 15000)
-})()
-</script>
-<script type="module">
+import '@fontsource/fraunces/300.css'
+import '@fontsource/fraunces/500.css'
+import '@fontsource/geist-mono/400.css'
+import '@fontsource/geist-mono/500.css'
+import '@fontsource/ibm-plex-sans-thai/400.css'
+import '@fontsource/ibm-plex-sans-thai/500.css'
 window.__castleModuleRan = true
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -393,17 +12,19 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 // every SQL call goes through these three files — see js/sql/ and sql/README.md
-import { castleDb, lab } from './js/sql/database.js'
-import { INSPECT, GUIDE, LOGIN_SQL_PARTS } from './js/sql/queries.js'
+import { castleDb, lab } from './sql/database.js'
+import { INSPECT, GUIDE, LOGIN_SQL_PARTS } from './sql/queries.js'
 
 /* =====================================================================
    0. FLAGS · RANDOMNESS · NOISE
    ===================================================================== */
 const params = new URLSearchParams(location.search)
-const SELFTEST = params.has('selftest')
+const IS_LOCALHOST = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+const SELFTEST = IS_LOCALHOST && params.has('selftest')
 const INSTANT = params.has('instant') || SELFTEST
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches
 const $ = id => document.getElementById(id)
+const hasOwn = (obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key)
 
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 } }
 function hash3(x, y, z, s) { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1274126177) ^ Math.imul(s | 0, 1103515245); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296 }
@@ -538,6 +159,29 @@ const MAT = {
   stringBulb: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.55, .72), toneMapped: false }),
   wire: new THREE.LineBasicMaterial({ color: '#1c1a18' }),
 }
+const SHARED_MATS = new Set(Object.values(MAT))
+const SHARED_TEX = new Set(Object.values(TEX))
+function disposeTree(root) {
+  if (!root || typeof root.traverse !== 'function') return
+  const seenGeo = new Set(), seenMat = new Set(), seenTex = new Set()
+  root.traverse(o => {
+    // THREE.Sprite shares a global singleton BufferGeometry across all sprites; never dispose it
+    if (!o.isSprite && o.geometry && typeof o.geometry.dispose === 'function' && !seenGeo.has(o.geometry)) {
+      seenGeo.add(o.geometry)
+      o.geometry.dispose()
+    }
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : []
+    for (const m of mats) {
+      if (!m || seenMat.has(m) || SHARED_MATS.has(m)) continue
+      seenMat.add(m)
+      if (m.map && typeof m.map.dispose === 'function' && !seenTex.has(m.map) && !SHARED_TEX.has(m.map)) {
+        seenTex.add(m.map)
+        m.map.dispose()
+      }
+      if (typeof m.dispose === 'function') m.dispose()
+    }
+  })
+}
 const ROOF_HEX = { red: '#a2362b', green: '#56713f', slate: '#4d5d72', brown: '#6e4a31', cream: '#d8c7a0' }
 /* lantern light colours: a lantern's `color` column is read here — named colours, Thai names, any CSS colour or #hex */
 const LIGHT_COLORS = { warm: '#ffa64d', red: '#ff2a1f', orange: '#ff7a12', yellow: '#ffd21a', green: '#2bdc4f', blue: '#2a6bff', cyan: '#1fe0ff', purple: '#9b4dff', pink: '#ff3fa0', white: '#f4f1ea' }
@@ -548,8 +192,8 @@ function lightColor(value) {
   const raw = String(value ?? '').trim(), key = raw.toLowerCase()
   if (_lcCache.has(key)) return _lcCache.get(key)
   let out
-  const name = THAI_COLORS[raw] ?? key
-  if (LIGHT_COLORS[name]) out = { ok: true, hex: LIGHT_COLORS[name] }
+  const name = hasOwn(THAI_COLORS, raw) ? THAI_COLORS[raw] : key
+  if (hasOwn(LIGHT_COLORS, name)) out = { ok: true, hex: LIGHT_COLORS[name] }
   else if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(key)) out = { ok: true, hex: key.length === 4 ? '#' + [...key.slice(1)].map(c => c + c).join('') : key }
   else {
     // any other CSS colour (gold, magenta, rgb(…)): ask the browser; an invalid value leaves the probe unchanged
@@ -562,7 +206,8 @@ function lightColor(value) {
 const swatch = (value, cls = '') => `<i class="sw ${cls}" style="--c:${lightColor(value).hex}"></i>`
 // roof_color: the five modelled roof tones, otherwise any colour name a lantern accepts (blue, น้ำเงิน, #3060c0 …), a little darker
 function roofHex(color) {
-  if (ROOF_HEX[color]) return ROOF_HEX[color]
+  const k = String(color ?? '').trim().toLowerCase()
+  if (hasOwn(ROOF_HEX, k)) return ROOF_HEX[k]
   const c = lightColor(color)
   return c.ok ? '#' + new THREE.Color(c.hex).multiplyScalar(.6).getHexString() : '#8a7a6a'
 }
@@ -1118,6 +763,7 @@ for (const ent of ENT.buildings.values()) addPickProxy(ent)
    ===================================================================== */
 const WARM = new THREE.Color(1.0, 0.6, 0.3)
 const windowMat = new THREE.MeshBasicMaterial({ map: TEX.window, toneMapped: false })
+SHARED_MATS.add(windowMat)
 const winBatches = []
 // every window marker under `owner` (an island, or one inserted building) becomes one instanced batch
 function buildWindowBatch(owner, seed) {
@@ -1212,7 +858,7 @@ function lanternWorldPos(L, v = new THREE.Vector3()) { return L.group.getWorldPo
 function createLantern(row, { animate = false } = {}) {
   // a lantern with the same id may still be dissolving: drop it now so it is never orphaned
   const old = ENT.lanterns.get(row.id)
-  if (old) { old.island.remove(old.group); if (old.light) { old.light.owner = null; old.light.light.intensity = 0 } ENT.lanterns.delete(row.id); const k = pickables.indexOf(old.proxy); if (k >= 0) pickables.splice(k, 1) }
+  if (old) { old.island.remove(old.group); disposeTree(old.group); if (old.light) { old.light.owner = null; old.light.light.intensity = 0; old.light = null } ENT.lanterns.delete(row.id); const k = pickables.indexOf(old.proxy); if (k >= 0) pickables.splice(k, 1) }
   const where = slotFor(row); if (!where) return null
   const { group, halo, body } = makeLanternMesh(where.style)
   // data lanterns glow in their row's colour: an unlit (not tone-mapped) glass keeps red red and blue blue under bloom
@@ -1295,7 +941,7 @@ function label(key, html, get, cls = '') {
   L.el.className = 'tag ' + cls; L.el.innerHTML = html; L.get = typeof get === 'function' ? get : () => null; return L
 }
 function clearLabels(prefix = '') { for (const [k, L] of LABELS) if (k.startsWith(prefix)) { L.el.remove(); LABELS.delete(k) } }
-const esc = s => String(s ?? 'NULL').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const esc = s => String(s ?? 'NULL').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const _v = new THREE.Vector3()
 function updateLabels() {
   for (const L of LABELS.values()) {
@@ -1367,7 +1013,9 @@ function updateCamera(dt) {
   // on phones the SQL dock covers the lower half: lift the scene so the focused object sits above it
   const wantY = innerWidth <= 860 && !labMode && document.body.classList.contains('sql-mode') ? innerHeight * .24 : 0
   viewShiftY += (wantY - viewShiftY) * Math.min(1, dt * 2.5)
-  camera.setViewOffset(innerWidth, innerHeight, viewShift, viewShiftY, innerWidth, innerHeight)
+  if (innerWidth > 0 && innerHeight > 0) {
+    camera.setViewOffset(innerWidth, innerHeight, viewShift, viewShiftY, innerWidth, innerHeight)
+  }
 }
 $('zoomIn').onclick = () => { interrupt(); flyTo(camera.position.clone().lerp(controls.target, .3), controls.target.clone(), .9) }
 $('zoomOut').onclick = () => { interrupt(); flyTo(controls.target.clone().add(camera.position.clone().sub(controls.target).multiplyScalar(1.35)), controls.target.clone(), .9) }
@@ -1424,7 +1072,7 @@ function frame() {
       L.cur = k < .7 ? want * (Math.sin(k * 40) > 0 ? 1 : .15) : want * Math.max(0, 1 - (k - .7) / .5)
       if (k > .7 && !L.burstDone) { L.burstDone = true; burst(lanternWorldPos(L), 'dissolve') }
       L.group.scale.setScalar(Math.max(.001, LANTERN_SIZE * (1 - Math.max(0, k - .8) / .5)))
-      if (k > 1.4) { L.island.remove(L.group); if (L.light) { L.light.owner = null; L.light.light.intensity = 0 } ENT.lanterns.delete(L.id); continue }
+      if (k > 1.4) { L.island.remove(L.group); disposeTree(L.group); if (L.light) { L.light.owner = null; L.light.light.intensity = 0; L.light = null } ENT.lanterns.delete(L.id); continue }
     } else {
       L.cur += (want - L.cur) * Math.min(1, dt * (L.spawn < 1 ? 1.2 : 2))
       if (L.spawn < 1) { L.spawn = Math.min(1, L.spawn + dt / 1.1); L.group.scale.setScalar(Math.max(.001, LANTERN_SIZE * ease(L.spawn))) }
@@ -1443,9 +1091,9 @@ function frame() {
     const B = bursts[i]; B.t += dt; const pos = B.p.geometry.attributes.position
     for (let j = 0; j < pos.count; j++) pos.setXYZ(j, pos.getX(j) + B.vel[j].x * dt, pos.getY(j) + B.vel[j].y * dt, pos.getZ(j) + B.vel[j].z * dt)
     pos.needsUpdate = true; B.p.material.opacity = 1 - B.t / B.dur
-    if (B.t >= B.dur) { scene.remove(B.p); B.p.geometry.dispose(); bursts.splice(i, 1) }
+    if (B.t >= B.dur) { scene.remove(B.p); B.p.geometry.dispose(); B.p.material.dispose(); bursts.splice(i, 1) }
   }
-  for (const u of UPDATERS) u(dt, time)
+  for (const u of [...UPDATERS]) u(dt, time)
   sky.position.copy(camera.position)
   controls.update()
   composer.render()
@@ -1460,6 +1108,7 @@ function frame() {
   requestAnimationFrame(frame)
 }
 addEventListener('resize', () => {
+  if (innerWidth <= 0 || innerHeight <= 0) return
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix()
   renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); bloom.setSize(innerWidth, innerHeight)
 })
@@ -1491,13 +1140,17 @@ function openStore() {
 }
 async function readDbFile() {
   if (SELFTEST) return null
-  const store = await openStore()
-  const bytes = await new Promise((resolve, reject) => {
-    const request = store.transaction('files').objectStore('files').get(DB_FILE)
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-  if (bytes) return bytes
+  try {
+    const store = await openStore()
+    const bytes = await new Promise((resolve, reject) => {
+      const request = store.transaction('files').objectStore('files').get(DB_FILE)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    if (bytes) return bytes
+  } catch {
+    autosave = false
+  }
   const response = await fetch(DB_FILE, { cache: 'no-store' }).catch(() => null)
   return response?.ok && !response.headers.get('content-type')?.includes('text/html') ? response.arrayBuffer() : null
 }
@@ -1555,7 +1208,10 @@ const BUILDERS = {
   barn:    b => barn(b),
   stall:   b => stall(b),
 }
-const builderFor = type => BUILDERS[String(type ?? '').trim().toLowerCase()] ?? BUILDERS.cottage
+const builderFor = type => {
+  const k = String(type ?? '').trim().toLowerCase()
+  return hasOwn(BUILDERS, k) ? BUILDERS[k] : BUILDERS.cottage
+}
 // what already stands on an island, as circles in the island's own coordinates
 function islandObstacles(isl) {
   const out = [], bb = new THREE.Box3(), size = new THREE.Vector3(), c = new THREE.Vector3()
@@ -1589,6 +1245,7 @@ function constructBuilding(row, { animate }) {
   const flagsBefore = flags.length
   const probe = builderFor(row.type)(row)   // build once at the origin to measure its footprint
   const box = new THREE.Box3().setFromObject(probe), size = box.getSize(new THREE.Vector3())
+  disposeTree(probe)
   const spot = freePlot(isl, Math.hypot(size.x, size.z) / 2)
   // face outward: from the island's middle, or from the town when it stands in the middle
   const ry = spot.d > .3 ? Math.atan2(spot.x, spot.z) : Math.atan2(isl.group.position.x, isl.group.position.z)
@@ -1612,6 +1269,7 @@ function demolishBuilding(id) {
   const ent = ENT.buildings.get(id); if (!ent) return
   burst(ent.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 1, 0)), 'dissolve')
   ent.island.remove(ent.group); ent.island.remove(ent.proxy)
+  disposeTree(ent.group); disposeTree(ent.proxy)
   // an original building's windows live in its island's batch: collapse them so they don't float in the air
   const zero = new THREE.Matrix4().makeScale(0, 0, 0)
   for (const it of ent.windows) if (it.batch !== ent.winBatch) {
@@ -1662,7 +1320,7 @@ function raiseIsland(row, { animate }) {
 }
 function sinkIsland(id) {
   const ent = ENT.islands.get(id); if (!ent) return
-  scene.remove(ent.group); ENT.islands.delete(id)
+  scene.remove(ent.group); disposeTree(ent.group); ENT.islands.delete(id)
   islandGroups.splice(islandGroups.indexOf(ent), 1)
   for (let i = pickables.length - 1; i >= 0; i--) { const p = pickables[i].userData.pick; if (p?.table === 'islands' && p.id === id) pickables.splice(i, 1) }
   for (const s of ent.hang) slotUse.delete(s)
@@ -1690,11 +1348,11 @@ function flyToInserted(items) {
 function refreshGhosts() {
   clearLabels('ghost:')
   for (const [id, st] of STATE.buildings) {
-    if (st.deleted && ENT.buildings.has(id)) label(`ghost:b:${id}`, `#${id} ${esc(st.name)} · ROW DELETED<small>simulation overlay — architecture kept</small>`, anchorOf.buildings(id), 'ghost')
+    if (st.deleted && ENT.buildings.has(id)) label(`ghost:b:${id}`, `#${esc(id)} ${esc(st.name)} · ROW DELETED<small>simulation overlay — architecture kept</small>`, anchorOf.buildings(id), 'ghost')
   }
   for (const [id, st] of ISLAND_ROWS) {
-    if (st.deleted) label(`ghost:i:${id}`, `ISLAND #${id} ${esc(st.name)} · ROW DELETED<small>simulation overlay</small>`, anchorOf.islands(id), 'ghost')
-    else if (st.virtual) label(`ghost:i:${id}`, `NEW ISLAND #${id} · ${esc(st.name)}<small>altitude ${esc(st.altitude)} m · ${esc(st.district)} — inserted row</small>`, anchorOf.islands(id), 'delta')
+    if (st.deleted) label(`ghost:i:${id}`, `ISLAND #${esc(id)} ${esc(st.name)} · ROW DELETED<small>simulation overlay</small>`, anchorOf.islands(id), 'ghost')
+    else if (st.virtual) label(`ghost:i:${id}`, `NEW ISLAND #${esc(id)} · ${esc(st.name)}<small>altitude ${esc(st.altitude)} m · ${esc(st.district)} — inserted row</small>`, anchorOf.islands(id), 'delta')
   }
 }
 const UNPLACED = new Map()   // lantern id → its row (as JSON) while it has no place in the scene
@@ -1749,7 +1407,14 @@ function applySnapshot(next, { animate = true } = {}) {
   for (const [id, L] of [...ENT.lanterns]) if (!L.dying && !nl.has(id)) { removeLantern(id); ch.lanternsRemoved.push(id) }
   for (const row of next.lanterns) {
     const L = ENT.lanterns.get(row.id)
-    if (!L || L.dying) { const n = createLantern(row, { animate }); if (n) { UNPLACED.delete(row.id); ch.lanternsAdded.push(row.id); if (animate) assignLight(n, true) } else if (!L) noteUnplaced(row); continue }
+    if (!L || L.dying) {
+      if (L?.dying) {
+        L.island.remove(L.group); disposeTree(L.group)
+        if (L.light) { L.light.owner = null; L.light.light.intensity = 0; L.light = null }
+        ENT.lanterns.delete(row.id)
+      }
+      const n = createLantern(row, { animate }); if (n) { UNPLACED.delete(row.id); ch.lanternsAdded.push(row.id); if (animate) assignLight(n, true) } else if (!L) noteUnplaced(row); continue
+    }
     // a rebuilt building (new island / new type) has new lantern slots: re-hang its lanterns
     const rowMoved = L.row.building_id !== row.building_id || L.row.island_id !== row.island_id
     const dataChanged = rowMoved || L.row.brightness !== row.brightness || L.row.active !== row.active || L.row.color !== row.color
@@ -1767,7 +1432,7 @@ function applySnapshot(next, { animate = true } = {}) {
   const nr = new Map(next.routes.map(r => [r.id, r]))
   for (const [id, R] of [...ENT.routes]) {
     const row = nr.get(id)
-    if (!row || row.from_island_id !== R.row.from_island_id || row.to_island_id !== R.row.to_island_id) { scene.remove(R.dots); ENT.routes.delete(id); ch.routes.push({ id, what: row ? 'moved' : 'deleted' }) }
+    if (!row || row.from_island_id !== R.row.from_island_id || row.to_island_id !== R.row.to_island_id) { scene.remove(R.dots); R.dots.geometry?.dispose?.(); R.dots.material?.dispose?.(); ENT.routes.delete(id); ch.routes.push({ id, what: row ? 'moved' : 'deleted' }) }
     else R.row = { ...row }
   }
   for (const row of next.routes) if (!ENT.routes.has(row.id)) { createRoute(row); ch.routes.push({ id: row.id, what: 'added' }) }
@@ -1875,7 +1540,7 @@ const ENT_FIELD = { buildings: 'name', islands: 'name', residents: 'name', lante
 function hud(text) { const h = $('hud'); h.textContent = text; h.classList.toggle('on', !!text) }
 function clearViz() {
   STATE.hl.clear(); STATE.residentHl.clear(); clearLabels('viz:'); hud('')
-  for (const o of VIZ.objs) { o.parent?.remove(o); o.geometry?.dispose?.(); o.material?.map?.dispose?.(); o.material?.dispose?.() }
+  for (const o of VIZ.objs) { o.parent?.remove(o); disposeTree(o) }
   VIZ.objs = []; VIZ.trails = []; VIZ.hoverables = []; VIZ.follow = null; VIZ.beacons = []; VIZ.hearts.clear()
   for (const L of ENT.lanterns.values()) { L.boost = 0; L.dim = false }
   for (const R of ENT.routes.values()) { R.dots.material.opacity = .32; R.dots.material.size = .12 }
@@ -2125,7 +1790,7 @@ function joinIsle(plan, pairs, { aKey, bKey, rel }) {
     const ya = posA.get(a), rowA = byA.get(a), from = new THREE.Vector3(-cx + pw / 2, ya, .02)
     if (b == null) {
       const to = new THREE.Vector3(-.2, ya, .02), m = add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(from, to), 8, .03, 6), trailMat('#f08f7a')))
-      m.userData.trail = { src: `${A} #${a} · ${esc(rowLabel(A, rowA))}`, dst: `NULL — ไม่มีแถวใน ${B} ที่ ${esc(bKey)} = ${esc(rowA?.[aKey])}`, key: `${plan.k1} = ${plan.k2}`, rel: 'LEFT JOIN keeps the left row, fills the right side with NULL' }
+      m.userData.trail = { src: `${esc(A)} #${esc(a)} · ${esc(rowLabel(A, rowA))}`, dst: `NULL — ไม่มีแถวใน ${esc(B)} ที่ ${esc(bKey)} = ${esc(rowA?.[aKey])}`, key: `${esc(plan.k1)} = ${esc(plan.k2)}`, rel: 'LEFT JOIN keeps the left row, fills the right side with NULL' }
       VIZ.hoverables.push(m); VIZ.trails.push({ m, delay: 1 + i * .05, t: 0 })
       plaque(.95, ph * .9, 300, .35, ya, (c, W, H) => { c.beginPath(); c.roundRect(3, 3, W - 6, H - 6, H * .3); c.strokeStyle = '#f08f7a'; c.lineWidth = 4; c.stroke(); c.font = '600 40px "Geist Mono", monospace'; c.fillStyle = '#f08f7a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('NULL', W / 2, H / 2 + 2) }, { delay: 1 + i * .05 })
       i++; continue
@@ -2134,7 +1799,7 @@ function joinIsle(plan, pairs, { aKey, bKey, rel }) {
     const yb = posB.get(b), rowB = byB.get(b), to = new THREE.Vector3(cx - pw / 2, yb, .02), col = colorOf(rowB?.[bKey])
     const curve = new THREE.CubicBezierCurve3(from, from.clone().add(new THREE.Vector3(1.3, 0, .35)), to.clone().add(new THREE.Vector3(-1.3, 0, .35)), to)
     const m = add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, .032, 6), trailMat(col)))
-    m.userData.trail = { src: `${A} #${a} · ${esc(rowLabel(A, rowA))}`, dst: `${B} #${b} · ${esc(rowLabel(B, rowB))}`, key: `${esc(aKey)} ${esc(rowA?.[aKey])} = ${esc(bKey)} ${esc(rowB?.[bKey])}`, rel }
+    m.userData.trail = { src: `${esc(A)} #${esc(a)} · ${esc(rowLabel(A, rowA))}`, dst: `${esc(B)} #${esc(b)} · ${esc(rowLabel(B, rowB))}`, key: `${esc(aKey)} ${esc(rowA?.[aKey])} = ${esc(bKey)} ${esc(rowB?.[bKey])}`, rel: esc(rel) }
     VIZ.hoverables.push(m); VIZ.trails.push({ m, delay: 1 + i * .05, t: 0 })
     i++
   }
@@ -2166,7 +1831,7 @@ function visualize(plan, out) {
     if (!comp?.ok) return { ...summary, note: 'visual mapping query failed: ' + comp?.error }
     const ids = comp.rows.map(r => r[0]), T = plan.table
     illuminate(T, ids, { dimOthers: plan.kind === 'where' })
-    if (plan.kind !== 'order') comp.rows.forEach(r => { const get = anchorOf[T]?.(r[0]); if (get) label(`viz:${T}:${r[0]}`, (plan.kind === 'where' ? '◆ ' : '') + (fieldsHtml(comp.columns, r, T, plan.list.trim() === '*').join('') || `#${r[0]}`), get) })
+    if (plan.kind !== 'order') comp.rows.forEach(r => { const get = anchorOf[T]?.(r[0]); if (get) label(`viz:${T}:${r[0]}`, (plan.kind === 'where' ? '◆ ' : '') + (fieldsHtml(comp.columns, r, T, plan.list.trim() === '*').join('') || `#${esc(r[0])}`), get) })
     if (plan.kind === 'where') { scanWave(); hud(`MATCHED ${NOUN[T]}: ${rowCount}`); focusEntities(T, [], 'readable') }
     else if (plan.kind === 'select') { hud(`${NOUN[T]} RETURNED: ${rowCount}`); focusEntities(T, ids, T === 'buildings' ? 'close' : 'readable') }
     else { VIZ.ordName = plan.orderExpr; orderPath(T, ids, comp.rows.map(r => r[plan.ordCol ?? 1])); hud(`ORDER BY ${plan.orderExpr.toUpperCase()} · ${rowCount} ${NOUN[T]}`); focusEntities(T, ids, 'aerial') }
@@ -2193,7 +1858,7 @@ function visualize(plan, out) {
     let gi = 0
     for (const [val, ids] of groups) {
       const lightCol = plan.table === 'lanterns' && /colou?r$/i.test(plan.col)
-      const color = lightCol ? lightColor(val).hex : GROUP_COLORS[val] ?? PALETTE[gi++ % PALETTE.length], pts = entityPoints(plan.table, ids)
+      const color = lightCol ? lightColor(val).hex : (hasOwn(GROUP_COLORS, val) ? GROUP_COLORS[val] : PALETTE[gi++ % PALETTE.length]), pts = entityPoints(plan.table, ids)
       ids.forEach((id, j) => { const get = anchorOf[plan.table]?.(id); if (!get) return; const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color, transparent: true, opacity: .9, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.setScalar(1.3); scene.add(sp); VIZ.objs.push(sp); UPDATERS.push(function u() { if (!sp.parent) { UPDATERS.splice(UPDATERS.indexOf(u), 1); return } get(sp.position).y += .5 }) })
       if (plan.table === 'buildings') ids.forEach(id => STATE.hl.set(id, 'on'))
       if (!pts.length) continue
@@ -2213,23 +1878,23 @@ function visualize(plan, out) {
 /* mutations: the world already changed through applySnapshot — narrate it */
 function narrate(ch) {
   const focus = []; let n = 0
-  for (const id of ch.lanternsAdded) { const L = ENT.lanterns.get(id); if (!L) continue; n++; focus.push(['lanterns', id]); label(`viz:lnew:${id}`, `${swatch(L.row.color)}NEW LANTERN #${id}<small>building ${esc(L.row.building_id)} · brightness ${esc(L.row.brightness)} · color ${esc(L.row.color)}</small>`, anchorOf.lanterns(id), 'delta') }
+  for (const id of ch.lanternsAdded) { const L = ENT.lanterns.get(id); if (!L) continue; n++; focus.push(['lanterns', id]); label(`viz:lnew:${id}`, `${swatch(L.row.color)}NEW LANTERN #${esc(id)}<small>building ${esc(L.row.building_id)} · brightness ${esc(L.row.brightness)} · color ${esc(L.row.color)}</small>`, anchorOf.lanterns(id), 'delta') }
   const many = ch.lanternsChanged.length > 4
   for (const c of ch.lanternsChanged) {
     n++; focus.push(['lanterns', c.id])
-    if (many) { if (!lampTags) label(`viz:lchg:${c.id}`, `${swatch(c.to.color)}#${c.id}`, anchorOf.lanterns(c.id), 'delta').el.style.borderLeftColor = lightColor(c.to.color).hex; continue }
-    const diff = ['color', 'brightness', 'active', 'building_id'].filter(f => c.from[f] !== c.to[f]).map(f => f === 'color' ? `color ${swatch(c.from.color)}${esc(c.from.color)} → ${swatch(c.to.color)}${esc(c.to.color)}${lightColor(c.to.color).ok ? '' : ' (unknown colour · shown warm)'}` : `${f} ${esc(c.from[f])} → ${esc(c.to[f])}`).join(' · ')
-    label(`viz:lchg:${c.id}`, `${swatch(c.to.color)}LANTERN #${c.id}<small>${diff}</small>`, anchorOf.lanterns(c.id), 'delta').el.style.borderLeftColor = lightColor(c.to.color).hex
+    if (many) { if (!lampTags) label(`viz:lchg:${c.id}`, `${swatch(c.to.color)}#${esc(c.id)}`, anchorOf.lanterns(c.id), 'delta').el.style.borderLeftColor = lightColor(c.to.color).hex; continue }
+    const diff = ['color', 'brightness', 'active', 'building_id'].filter(f => c.from[f] !== c.to[f]).map(f => f === 'color' ? `color ${swatch(c.from.color)}${esc(c.from.color)} → ${swatch(c.to.color)}${esc(c.to.color)}${lightColor(c.to.color).ok ? '' : ' (unknown colour · shown warm)'}` : `${esc(f)} ${esc(c.from[f])} → ${esc(c.to[f])}`).join(' · ')
+    label(`viz:lchg:${c.id}`, `${swatch(c.to.color)}LANTERN #${esc(c.id)}<small>${diff}</small>`, anchorOf.lanterns(c.id), 'delta').el.style.borderLeftColor = lightColor(c.to.color).hex
   }
-  for (const id of ch.lanternsRemoved) { const L = ENT.lanterns.get(id); if (!L) continue; n++; const p = L.group.getWorldPosition(new THREE.Vector3()); focus.push(p); label(`viz:ldel:${id}`, `LANTERN #${id} DELETED<small>light removed from the world</small>`, v => v.copy(p).add(new THREE.Vector3(0, .5, 0)), 'ghost') }
-  for (const c of ch.buildingFields) { n++; focus.push(['buildings', c.id]); STATE.hl.set(c.id, 'on'); label(`viz:bchg:${c.id}:${c.field}`, `#${c.id} ${esc(STATE.buildings.get(c.id)?.name)}<small>${c.field} ${esc(c.from)} → ${esc(c.to)}</small>`, anchorOf.buildings(c.id), 'delta') }
+  for (const id of ch.lanternsRemoved) { const L = ENT.lanterns.get(id); if (!L) continue; n++; const p = L.group.getWorldPosition(new THREE.Vector3()); focus.push(p); label(`viz:ldel:${id}`, `LANTERN #${esc(id)} DELETED<small>light removed from the world</small>`, v => v.copy(p).add(new THREE.Vector3(0, .5, 0)), 'ghost') }
+  for (const c of ch.buildingFields) { n++; focus.push(['buildings', c.id]); STATE.hl.set(c.id, 'on'); label(`viz:bchg:${c.id}:${c.field}`, `#${esc(c.id)} ${esc(STATE.buildings.get(c.id)?.name)}<small>${esc(c.field)} ${esc(c.from)} → ${esc(c.to)}</small>`, anchorOf.buildings(c.id), 'delta') }
   for (const id of ch.buildingsDeleted) { n++; focus.push(['buildings', id]) }
   for (const id of ch.buildingsAdded) {
     n++; const st = STATE.buildings.get(id); if (!ENT.buildings.has(id)) continue
     focus.push(['buildings', id]); STATE.hl.set(id, 'on')
-    label(`viz:bnew:${id}`, `NEW BUILDING #${id} · ${esc(st?.name)}<small>${esc(st?.type)} · roof ${roofSwatch(st?.roof_color)}${esc(st?.roof_color)}</small>`, anchorOf.buildings(id), 'delta')
+    label(`viz:bnew:${id}`, `NEW BUILDING #${esc(id)} · ${esc(st?.name)}<small>${esc(st?.type)} · roof ${roofSwatch(st?.roof_color)}${esc(st?.roof_color)}</small>`, anchorOf.buildings(id), 'delta')
   }
-  for (const c of ch.residents) { if (!ENT.buildings.has(c.id)) continue; n++; focus.push(['buildings', c.id]); STATE.hl.set(c.id, 'on'); label(`viz:res:${c.id}`, `#${c.id} ${esc(STATE.buildings.get(c.id)?.name)}<small>residents ${c.from} → ${c.to} · lit windows follow</small>`, anchorOf.buildings(c.id), 'delta') }
+  for (const c of ch.residents) { if (!ENT.buildings.has(c.id)) continue; n++; focus.push(['buildings', c.id]); STATE.hl.set(c.id, 'on'); label(`viz:res:${c.id}`, `#${esc(c.id)} ${esc(STATE.buildings.get(c.id)?.name)}<small>residents ${esc(c.from)} → ${esc(c.to)} · lit windows follow</small>`, anchorOf.buildings(c.id), 'delta') }
   for (const c of ch.islands) { n++; focus.push(['islands', c.id]) }
   for (const c of ch.routes) n++
   // something new was created: go and look at it
@@ -2345,7 +2010,7 @@ function refreshLampTags() {
   for (const L of ENT.lanterns.values()) {
     if (L.dying) continue
     const id = L.id
-    label(`lamp:${id}`, `${swatch(L.row.color, L.row.active ? '' : 'off')}#${id}`, v => { const e = ENT.lanterns.get(id); return e && !e.dying ? e.group.getWorldPosition(v).add(new THREE.Vector3(0, -.2, 0)) : null }, 'lamp')
+    label(`lamp:${id}`, `${swatch(L.row.color, L.row.active ? '' : 'off')}#${esc(id)}`, v => { const e = ENT.lanterns.get(id); return e && !e.dying ? e.group.getWorldPosition(v).add(new THREE.Vector3(0, -.2, 0)) : null }, 'lamp')
   }
 }
 function setLampTags(on) { lampTags = on; $('lampTagBtn').setAttribute('aria-pressed', on); refreshLampTags() }
@@ -2380,7 +2045,7 @@ async function runSQL(sql) {
   // BEGIN without COMMIT: saving now would silently roll the transaction back, so wait for COMMIT / ROLLBACK
   const txOpen = !!out.res.inTransaction
   const txNote = () => { if (txOpen) $('status').insertAdjacentHTML('beforeend', ` · <span style="color:#ffcf8a"><b>TRANSACTION OPEN</b> — ยังไม่บันทึกลง ${DB_FILE} · รัน COMMIT เพื่อบันทึก หรือ ROLLBACK เพื่อยกเลิก</span>`) }
-  const unplacedNote = () => ch.unplaced.length ? ` · <span style="color:#f0a49a">lantern #${ch.unplaced.join(', #')} has no building_id / island_id — it is a row in the table but has nowhere to hang in the scene</span>` : ''
+  const unplacedNote = () => ch.unplaced.length ? ` · <span style="color:#f0a49a">lantern #${ch.unplaced.map(esc).join(', #')} has no building_id / island_id — it is a row in the table but has nowhere to hang in the scene</span>` : ''
   if (!out.res.ok) {
     setStatus(`<b>SQL ERROR</b> · ${esc(out.res.error)}`, true)
     narrate(ch); txNote()
@@ -2393,8 +2058,8 @@ async function runSQL(sql) {
     summary = { ...summary, lanternsAdded: ch.lanternsAdded, lanternsChanged: ch.lanternsChanged.map(c => c.id), lanternsRemoved: ch.lanternsRemoved, buildingFields: ch.buildingFields.length, buildingsDeleted: ch.buildingsDeleted, residents: ch.residents.length }
     const bad = ch.lanternsChanged.concat(ch.lanternsAdded.map(id => ({ to: ENT.lanterns.get(id)?.row ?? {} }))).filter(c => c.to.color != null && !lightColor(c.to.color).ok).map(c => c.to.color)
     const warn = bad.length ? ` · <span style="color:#f0a49a">unknown colour ${esc(bad[0])} — shown as warm (ลองใช้ red, blue, '#00e0ff')</span>` : ''
-    const verb = plan.verb ?? (writes.length ? cleanSQL(writes[0].sql).replace(/^with\b.*?\)\s*(?=insert|update|delete|replace)/i, '').split(' ')[0].toLowerCase() : null)
-    setStatus(`<b>${verb?.toUpperCase() ?? 'SQL'}</b> · ${changes} row${changes === 1 ? '' : 's'} changed · ${out.ms.toFixed(1)} ms${n ? ` · ${n} world change${n === 1 ? '' : 's'}` : ' · nothing in the world needed to change'}${warn}${unplacedNote()}`)
+    const verb = plan.verb ?? (writes.length ? cleanSQL(writes[0].sql).replace(/^with\b[\s\S]*?\)\s*(?=insert|update|delete|replace)/i, '').split(/\s+/)[0].toLowerCase() : null)
+    setStatus(`<b>${esc(verb?.toUpperCase() ?? 'SQL')}</b> · ${changes} row${changes === 1 ? '' : 's'} changed · ${out.ms.toFixed(1)} ms${n ? ` · ${n} world change${n === 1 ? '' : 's'}` : ' · nothing in the world needed to change'}${warn}${unplacedNote()}`)
     if (main) showResult(main, 'RESULT')
     else showChangedRows(ch)
   } else if (['select', 'where', 'order', 'join', 'group'].includes(plan.kind)) {
@@ -2506,7 +2171,8 @@ async function renderGuide() {
       const T = TABLE_INFO[t], I = info[t], ci = n => I.colNames.indexOf(n)
       const cols = I.cols.map(r => {
         const name = r[ci('name')], type = r[ci('type')], pk = r[ci('pk')], fk = I.fks.find(f => f.from === name)
-        return `<dt class="${pk ? 'pk' : ''}">${esc(name)}</dt><dd title="${esc(T.cols[name] ?? '')}">${esc(type)}${fk ? ` → ${esc(fk.table)}.${esc(fk.to)}` : ''}${T.cols[name] ? ` · <span style="font-family:var(--thai)">${esc(T.cols[name])}</span>` : ''}</dd>`
+        const colDesc = hasOwn(T.cols, name) ? T.cols[name] : ''
+        return `<dt class="${pk ? 'pk' : ''}">${esc(name)}</dt><dd title="${esc(colDesc)}">${esc(type)}${fk ? ` → ${esc(fk.table)}.${esc(fk.to)}` : ''}${colDesc ? ` · <span style="font-family:var(--thai)">${esc(colDesc)}</span>` : ''}</dd>`
       }).join('')
       return `<article class="gcard t" style="--tc:${T.c}"><header><b>${t}</b><span>${SNAP[t]?.length ?? 0} ROWS</span></header>
         <p>${T.th}</p><div class="scene">${T.scene}</div><dl class="cols">${cols}</dl>
@@ -2534,18 +2200,20 @@ async function renderGuide() {
   for (const isl of islands) {
     const bl = [...STATE.buildings.values()].filter(b => b.island_id === isl.id).sort((a, b) => a.id - b.id)
     const islandLamps = SNAP.lanterns.filter(l => l.building_id == null && l.island_id === isl.id)
-    html += `<div class="island-head"><b>${esc(isl.name)}</b><span>ISLAND #${isl.id} · ${esc(isl.altitude)} M · ${esc(isl.district)} · ${bl.filter(b => !b.deleted).length} BUILDING${bl.length === 1 ? '' : 'S'}${isl.deleted ? ' · ROW DELETED' : isl.virtual ? ' · NEW ROW' : ''}</span></div><div class="gcards">`
+    const islIdSql = Number.isFinite(Number(isl.id)) ? String(Number(isl.id)) : `'${String(isl.id).replace(/'/g, "''")}'`
+    html += `<div class="island-head"><b>${esc(isl.name)}</b><span>ISLAND #${esc(isl.id)} · ${esc(isl.altitude)} M · ${esc(isl.district)} · ${bl.filter(b => !b.deleted).length} BUILDING${bl.length === 1 ? '' : 'S'}${isl.deleted ? ' · ROW DELETED' : isl.virtual ? ' · NEW ROW' : ''}</span></div><div class="gcards">`
     for (const b of bl) {
-      if (b.deleted) { html += `<article class="gcard deleted"><header><b>${esc(b.name)}</b><span>#${b.id}</span></header><div class="flagrow"><span class="flag del">ROW DELETED</span></div><p>แถวนี้ถูกลบออกจาก buildings แล้ว (residents และ lanterns ของตึกนี้ถูกลบตามด้วย) ตัวอาคารในฉากยังอยู่เป็นภาพจำลอง</p><div class="acts"><button data-sql="SELECT * FROM buildings WHERE id = ${b.id};">SELECT … WHERE id = ${b.id} →</button></div></article>`; continue }
+      const bIdSql = Number.isFinite(Number(b.id)) ? String(Number(b.id)) : `'${String(b.id).replace(/'/g, "''")}'`
+      if (b.deleted) { html += `<article class="gcard deleted"><header><b>${esc(b.name)}</b><span>#${esc(b.id)}</span></header><div class="flagrow"><span class="flag del">ROW DELETED</span></div><p>แถวนี้ถูกลบออกจาก buildings แล้ว (residents และ lanterns ของตึกนี้ถูกลบตามด้วย) ตัวอาคารในฉากยังอยู่เป็นภาพจำลอง</p><div class="acts"><button data-sql="${esc(`SELECT * FROM buildings WHERE id = ${bIdSql};`)}">SELECT … WHERE id = ${esc(b.id)} →</button></div></article>`; continue }
       const res = SNAP.residents.filter(r => r.building_id === b.id), lamps = SNAP.lanterns.filter(l => l.building_id === b.id)
-      html += `<article class="gcard"><header><b>${esc(b.name)}</b><span>BUILDING #${b.id}</span></header>
+      html += `<article class="gcard"><header><b>${esc(b.name)}</b><span>BUILDING #${esc(b.id)}</span></header>
         <div class="flagrow"><span class="flag">${esc(b.type)}</span><span class="flag">${b.occupied ? 'OCCUPIED' : 'VACANT'}</span>${b.virtual ? '<span class="flag new">NEW ROW · INSERTED</span>' : ''}</div>
         ${trow('buildings', 1, `${roofSwatch(b.roof_color)} roof_color ${esc(b.roof_color)} · type ${esc(b.type)} · occupied ${esc(b.occupied)}`)}
         ${trow('residents', res.length, pills(res.map(r => `<span class="pill">${esc(r.name)} · ${esc(r.occupation)}</span>`)))}
         ${trow('lanterns', lamps.length, pills(lamps.map(lampPill)))}
-        <div class="acts">${ENT.buildings.has(b.id) ? `<button data-goto="${b.id}">VIEW · ดูในฉาก</button>` : ''}<button data-sql="SELECT * FROM residents WHERE building_id = ${b.id};">residents →</button><button data-sql="SELECT * FROM lanterns WHERE building_id = ${b.id};">lanterns →</button></div></article>`
+        <div class="acts">${ENT.buildings.has(b.id) ? `<button data-goto="${esc(b.id)}">VIEW · ดูในฉาก</button>` : ''}<button data-sql="${esc(`SELECT * FROM residents WHERE building_id = ${bIdSql};`)}">residents →</button><button data-sql="${esc(`SELECT * FROM lanterns WHERE building_id = ${bIdSql};`)}">lanterns →</button></div></article>`
     }
-    if (islandLamps.length) html += `<article class="gcard"><header><b>Island lanterns</b><span>NO BUILDING</span></header><p>ไฟที่แขวนบนเกาะโดยตรง (building_id เป็น NULL, island_id = ${isl.id})</p>${trow('lanterns', islandLamps.length, pills(islandLamps.map(lampPill)))}<div class="acts"><button data-sql="SELECT * FROM lanterns WHERE island_id = ${isl.id};">lanterns →</button></div></article>`
+    if (islandLamps.length) html += `<article class="gcard"><header><b>Island lanterns</b><span>NO BUILDING</span></header><p>ไฟที่แขวนบนเกาะโดยตรง (building_id เป็น NULL, island_id = ${esc(isl.id)})</p>${trow('lanterns', islandLamps.length, pills(islandLamps.map(lampPill)))}<div class="acts"><button data-sql="${esc(`SELECT * FROM lanterns WHERE island_id = ${islIdSql};`)}">lanterns →</button></div></article>`
     if (!bl.length && !islandLamps.length) html += `<article class="gcard"><p>เกาะนี้ไม่มีอาคารหรือตะเกียง</p></article>`
     html += '</div>'
   }
@@ -2564,22 +2232,22 @@ async function inspect(pick) {
     const b = await castleDb.query(INSPECT.building, [id])
     const r = await castleDb.query(INSPECT.residentsOfBuilding, [id])
     const l = await castleDb.query(INSPECT.lanternsOfBuilding, [id])
-    if (!b.rows?.length) html = `<header>BUILDING #${id}<button class="icon-btn" data-close>✕</button></header><h3>${esc(STATE.buildings.get(id)?.name)}</h3><div class="sub">This row is no longer in the database. The architecture is kept as a simulation overlay.</div>`
+    if (!b.rows?.length) html = `<header>BUILDING #${esc(id)}<button class="icon-btn" data-close>✕</button></header><h3>${esc(STATE.buildings.get(id)?.name)}</h3><div class="sub">This row is no longer in the database. The architecture is kept as a simulation overlay.</div>`
     else {
       const [bid, name, type, roof, occ, island] = b.rows[0]
-      html = `<header>BUILDINGS · ID ${bid}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${esc(name)}</h3><dl><dt>type</dt><dd>${esc(type)}</dd><dt>roof_color</dt><dd>${cellHtml('roof_color', roof)}</dd><dt>occupied</dt><dd>${esc(occ)}</dd><dt>island</dt><dd>${esc(island)}</dd></dl>
+      html = `<header>BUILDINGS · ID ${esc(bid)}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${esc(name)}</h3><dl><dt>type</dt><dd>${esc(type)}</dd><dt>roof_color</dt><dd>${cellHtml('roof_color', roof)}</dd><dt>occupied</dt><dd>${esc(occ)}</dd><dt>island</dt><dd>${esc(island)}</dd></dl>
       <div class="sub"><b style="font-weight:400;color:var(--muted)">residents</b> · ${r.rows.length ? r.rows.map(x => `${esc(x[0])} (${esc(x[1])}, ${esc(x[2])})`).join(', ') : 'none'}</div>
-      <div class="sub"><b style="font-weight:400;color:var(--muted)">lanterns</b> · ${l.rows.length ? l.rows.map(x => `${swatch(x[3], x[2] ? '' : 'off')} #${x[0]} ${esc(x[3])} · ${x[2] ? x[1] : 'off'}`).join(', ') : 'none'}</div>`
+      <div class="sub"><b style="font-weight:400;color:var(--muted)">lanterns</b> · ${l.rows.length ? l.rows.map(x => `${swatch(x[3], x[2] ? '' : 'off')} #${esc(x[0])} ${esc(x[3])} · ${x[2] ? esc(x[1]) : 'off'}`).join(', ') : 'none'}</div>`
     }
   } else if (table === 'islands') {
     const i = await castleDb.query(INSPECT.island, [id])
-    if (!i.rows?.length) html = `<header>ISLAND #${id}<button class="icon-btn" data-close>✕</button></header><div class="sub">This row is no longer in the database.</div>`
-    else { const [iid, name, alt, district, nb] = i.rows[0]; html = `<header>ISLANDS · ID ${iid}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${esc(name)}</h3><dl><dt>altitude</dt><dd>${esc(alt)} m</dd><dt>district</dt><dd>${esc(district)}</dd><dt>buildings</dt><dd>${esc(nb)}</dd></dl>` }
+    if (!i.rows?.length) html = `<header>ISLAND #${esc(id)}<button class="icon-btn" data-close>✕</button></header><div class="sub">This row is no longer in the database.</div>`
+    else { const [iid, name, alt, district, nb] = i.rows[0]; html = `<header>ISLANDS · ID ${esc(iid)}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${esc(name)}</h3><dl><dt>altitude</dt><dd>${esc(alt)} m</dd><dt>district</dt><dd>${esc(district)}</dd><dt>buildings</dt><dd>${esc(nb)}</dd></dl>` }
   } else if (table === 'lanterns') {
     const l = await castleDb.query(INSPECT.lantern, [id])
     if (!l.rows?.length) return
     const [lid, br, act, bname, iid, col] = l.rows[0]
-    html = `<header>LANTERNS · ID ${lid}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${swatch(col)} Lantern #${lid}</h3><dl><dt>color</dt><dd>${cellHtml('color', col)}${lightColor(col).ok ? '' : ' <span style="color:#f0a49a">(unknown · shown warm)</span>'}</dd><dt>brightness</dt><dd>${esc(br)}</dd><dt>active</dt><dd>${esc(act)}</dd><dt>building</dt><dd>${esc(bname ?? '—')}</dd>${iid ? `<dt>island_id</dt><dd>${esc(iid)}</dd>` : ''}</dl>
+    html = `<header>LANTERNS · ID ${esc(lid)}<button class="icon-btn" data-close aria-label="Close">✕</button></header><h3>${swatch(col)} Lantern #${esc(lid)}</h3><dl><dt>color</dt><dd>${cellHtml('color', col)}${lightColor(col).ok ? '' : ' <span style="color:#f0a49a">(unknown · shown warm)</span>'}</dd><dt>brightness</dt><dd>${esc(br)}</dd><dt>active</dt><dd>${esc(act)}</dd><dt>building</dt><dd>${esc(bname ?? '—')}</dd>${iid ? `<dt>island_id</dt><dd>${esc(iid)}</dd>` : ''}</dl>
       <div class="sub">ลองเปลี่ยนสี: <code>UPDATE lanterns SET color = 'red' WHERE id = ${esc(lid)};</code></div>`
   }
   box.innerHTML = html; box.hidden = false
@@ -2606,8 +2274,8 @@ canvas.addEventListener('pointermove', ev => {
     hover.building = pick?.table === 'buildings' ? pick.id : null
     if (pick) {
       const lr = pick.table === 'lanterns' ? ENT.lanterns.get(pick.id)?.row : null
-      const name = pick.table === 'buildings' ? esc(STATE.buildings.get(pick.id)?.name) : pick.table === 'islands' ? esc(ISLAND_ROWS.get(pick.id)?.name) : lr ? `${swatch(lr.color, lr.active ? '' : 'off')} color ${esc(lr.color)} · brightness ${esc(lr.brightness)}${lr.active ? '' : ' · off'}` : `Lantern #${pick.id}`
-      tip.innerHTML = `<b>${pick.table.toUpperCase()} · ${pick.id}</b><br>${name}<br><span style="color:var(--muted)">click to inspect</span>`
+      const name = pick.table === 'buildings' ? esc(STATE.buildings.get(pick.id)?.name) : pick.table === 'islands' ? esc(ISLAND_ROWS.get(pick.id)?.name) : lr ? `${swatch(lr.color, lr.active ? '' : 'off')} color ${esc(lr.color)} · brightness ${esc(lr.brightness)}${lr.active ? '' : ' · off'}` : `Lantern #${esc(pick.id)}`
+      tip.innerHTML = `<b>${esc(String(pick.table).toUpperCase())} · ${esc(pick.id)}</b><br>${name}<br><span style="color:var(--muted)">click to inspect</span>`
     }
     if (!pick) { tip.hidden = true; canvas.style.cursor = ''; return }
   }
@@ -2804,7 +2472,9 @@ async function enterLab() {
   if (labMode) return
   labMode = true; clearViz(); hideInspector(); interrupt()
   for (const b of catButtons) b.setAttribute('aria-pressed', b.dataset.id === 'lab')
-  const tower = ENT.buildings.get(2), slitP = tower.slitView.getWorldPosition(new THREE.Vector3()), tc = tower.anchor.getWorldPosition(new THREE.Vector3()).setY(slitP.y - .2)
+  const tower = ENT.buildings.get(2)
+  const slitP = tower?.slitView ? tower.slitView.getWorldPosition(new THREE.Vector3()) : HERO.pos.clone().lerp(HERO.target, .6)
+  const tc = tower?.anchor ? tower.anchor.getWorldPosition(new THREE.Vector3()).setY(slitP.y - .2) : HERO.target.clone()
   STATE.hl.set(2, 'on')
   flyTo(slitP, tc, INSTANT ? 0 : 2.4)
   await wait(INSTANT ? 0 : 2300)
@@ -2827,8 +2497,10 @@ async function exitLab() {
   chamber.visible = false; $('lab').hidden = true; document.body.classList.remove('lab-mode')
   labLights.moon.intensity = labLights.sec.intensity = labLights.warmA.intensity = labLights.warmB.intensity = 0
   Object.assign(controls, { minDistance: 6, maxDistance: 95, maxPolarAngle: Math.PI * .62 }); scene.fog.density = .0105
-  const tower = ENT.buildings.get(2), slitP = tower.slitView.getWorldPosition(new THREE.Vector3())
-  camera.position.copy(slitP); controls.target.copy(tower.anchor.getWorldPosition(new THREE.Vector3()).setY(slitP.y))
+  const tower = ENT.buildings.get(2)
+  const slitP = tower?.slitView ? tower.slitView.getWorldPosition(new THREE.Vector3()) : HERO.pos.clone()
+  const tc = tower?.anchor ? tower.anchor.getWorldPosition(new THREE.Vector3()).setY(slitP.y) : HERO.target.clone()
+  camera.position.copy(slitP); controls.target.copy(tc)
   labMode = false; STATE.hl.delete(2)
   $('veil').classList.remove('on')
   flyTo(HERO.pos, HERO.target, 2.8)
@@ -2905,6 +2577,3 @@ camera.position.copy(HERO.pos); controls.target.copy(HERO.target)
 if (!INSTANT && !REDUCED) startOpening()
 requestAnimationFrame(frame)
 setTimeout(() => $('loading').classList.add('done'), 350)
-</script>
-</body>
-</html>

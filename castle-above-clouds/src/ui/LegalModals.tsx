@@ -37,29 +37,29 @@ export function LegalModal({
             <>
               <h3 className="card__title">นโยบายคุ้มครองข้อมูลส่วนบุคคล (PDPA)</h3>
               <p>
-                <strong>ข้อมูลที่เราเก็บ:</strong> อีเมลสำหรับยืนยันตัวตน, ชื่อผู้ใช้ (`@username`), ชื่อที่แสดง,
-                ข้อมูลเกาะที่คุณเผยแพร่, ข้อความโคมอวยพร, ประวัติการโหวต, และบันทึกธุรกรรมกระเป๋าเงิน (`wallet_ledger`)
+                <strong>ข้อมูลที่เราเก็บ:</strong> อีเมลสำหรับยืนยันตัวตน, ชื่อผู้ใช้ (<code>@username</code>), ชื่อที่แสดง,
+                ข้อมูลเกาะที่คุณเผยแพร่, ข้อความโคมอวยพร, ประวัติการโหวต, และบันทึกธุรกรรมกระเป๋าเงิน (<code>wallet_ledger</code>)
                 โดยเรา <strong>ไม่เก็บหมายเลขบัตรเครดิตหรือรหัสผ่านธนาคาร</strong> (ประมวลผลผ่าน Stripe โดยตรง)
               </p>
               <p>
-                <strong>การจัดเก็บในเบราว์เซอร์:</strong> ใช้ `localStorage` สำหรับบันทึกฉบับร่างและการตั้งค่าภาษา/เสียงเท่านั้น ไม่ใช้คุกกี้ติดตามโฆษณา
+                <strong>การจัดเก็บในเบราว์เซอร์:</strong> ใช้ <code>localStorage</code> สำหรับบันทึกฉบับร่างและการตั้งค่าภาษา/เสียงเท่านั้น ไม่ใช้คุกกี้ติดตามโฆษณา
               </p>
               <p>
-                <strong>สิทธิ์เจ้าของข้อมูล (PDPA):</strong> คุณสามารถขอลบข้อมูลบัญชี เกาะทั้งหมด และโคมอวยพรของคุณได้ทันทีผ่านปุ่ม "ลบบัญชีและข้อมูล" ในหน้าต่างบัญชีผู้ใช้
+                <strong>สิทธิ์เจ้าของข้อมูล (PDPA):</strong> คุณสามารถขอลบบัญชี โปรไฟล์ เกาะทั้งหมด รูปตัวอย่าง และโคมอวยพรของคุณได้ทันทีผ่านปุ่ม "ลบบัญชีและข้อมูล" ในหน้าต่างบัญชีผู้ใช้ ทั้งนี้บันทึกทางบัญชีที่จำเป็นตามกฎหมายภาษี/การคืนเงินจะถูกแยกความเชื่อมโยงออกจากตัวตนของคุณ (anonymized)
               </p>
             </>
           ) : (
             <>
               <h3 className="card__title">Privacy Policy (PDPA Compliant)</h3>
               <p>
-                <strong>Data collected:</strong> Authentication email, `@username`, display name, published island snapshots,
+                <strong>Data collected:</strong> Authentication email, <code>@username</code>, display name, published island snapshots,
                 wish lantern messages, duel votes, and immutable wallet ledger records. We <strong>never store payment card numbers</strong> (handled directly by Stripe).
               </p>
               <p>
-                <strong>Browser storage:</strong> `localStorage` is used solely for local island drafts and UI preferences (language, sound, accessibility). No advertising trackers are used.
+                <strong>Browser storage:</strong> <code>localStorage</code> is used solely for local island drafts and UI preferences (language, sound, accessibility). No advertising trackers are used.
               </p>
               <p>
-                <strong>Your rights:</strong> You may permanently erase your profile, islands, and authored wish lanterns at any time via the Account dialog.
+                <strong>Your rights:</strong> You may permanently delete your account, profile, published islands, uploaded thumbnails, and authored wish lanterns at any time via the Account dialog. Mandatory payment accounting records are retained in anonymized form for statutory compliance and dispute reconciliation.
               </p>
             </>
           )
@@ -71,10 +71,10 @@ export function LegalModal({
                 1. ผู้เล่นต้องไม่เผยแพร่เนื้อหาหยาบคาย ละเมิดสิทธิ์ หรือสแปมในชื่อเกาะ ชื่อกิลด์ ข้อความโคมอวยพร หรือ Link-in-Bio ผู้ดูแลมีสิทธิ์ซ่อนหรือลบเนื้อหาที่ผิดกฎทันที
               </p>
               <p>
-                2. ระบบแข่งขัน (`/arena`, `/duel`, `/blitz`) ยึดความยุติธรรมเท่าเทียมกัน ห้ามใช้สคริปต์ปั๊มโหวตหรือสร้างหลายบัญชีเพื่อปั่นเรตติ้ง (Elo)
+                2. ระบบแข่งขัน (<code>/arena</code>, <code>/duel</code>, <code>/blitz</code>) ยึดความยุติธรรมเท่าเทียมกัน ห้ามใช้สคริปต์ปั๊มโหวตหรือสร้างหลายบัญชีเพื่อปั่นเรตติ้ง (Elo)
               </p>
               <p>
-                3. เหรียญ **Astral Gems** และ **Stardust** เป็นหน่วยดิจิทัลสำหรับใช้งานภายใน Castle Above Clouds เท่านั้น ไม่สามารถแลกเปลี่ยนหรือขายต่อเป็นเงินสดนอกระบบได้
+                3. เหรียญ <strong>Astral Gems</strong> และ <strong>Stardust</strong> เป็นหน่วยดิจิทัลสำหรับใช้งานภายใน Castle Above Clouds เท่านั้น ไม่สามารถแลกเปลี่ยนหรือขายต่อเป็นเงินสดนอกระบบได้
               </p>
             </>
           ) : (
@@ -84,10 +84,10 @@ export function LegalModal({
                 1. Players must not publish abusive, unlawful, or spam content in island titles, guild names, wish lanterns, or 3D Link-in-Bio pins. Moderators may hide or remove violating content.
               </p>
               <p>
-                2. Competitive modes (`/arena`, `/duel`, `/blitz`) are strictly non-pay-to-win. Automated voting, Sybil Elo manipulation, or exploit abuse will result in account suspension.
+                2. Competitive modes (<code>/arena</code>, <code>/duel</code>, <code>/blitz</code>) are strictly non-pay-to-win. Automated voting, Sybil Elo manipulation, or exploit abuse will result in account suspension.
               </p>
               <p>
-                3. **Astral Gems** and **Stardust** are in-app virtual currencies usable only within Castle Above Clouds and hold no cash redemption value outside the platform.
+                3. <strong>Astral Gems</strong> and <strong>Stardust</strong> are in-app virtual currencies usable only within Castle Above Clouds and hold no cash redemption value outside the platform.
               </p>
             </>
           )
@@ -95,26 +95,26 @@ export function LegalModal({
           <>
             <h3 className="card__title">นโยบายการเติมเงินและการคืนเงิน (Refund Policy)</h3>
             <p>
-              1. การเติม **Astral Gems** จะเข้าบัญชีอัตโนมัติเมื่อ Payment Gateway ยืนยันการชำระเงินผ่าน Webhook เท่านั้น
+              1. การเติม <strong>Astral Gems</strong> จะเข้าบัญชีอัตโนมัติเมื่อ Payment Gateway ยืนยันการชำระเงินผ่าน Webhook เท่านั้น
             </p>
             <p>
-              2. กรณีชำระเงินซ้ำโดยระบบขัดข้อง หรือยังไม่ได้ใช้ Astral Gems จากคำสั่งซื้อนั้น สามารถแจ้งขอคืนเงินได้ภายใน 7 วันพร้อมหมายเลขออเดอร์ (`order_id`) ในแท็บประวัติธุรกรรม
+              2. กรณีชำระเงินซ้ำโดยระบบขัดข้อง หรือยังไม่ได้ใช้ Astral Gems จากคำสั่งซื้อนั้น สามารถแจ้งขอคืนเงินได้ภายใน 7 วันพร้อมหมายเลขออเดอร์ (<code>order_id</code>) ในแท็บประวัติธุรกรรม
             </p>
             <p>
-              3. เมื่อมีการคืนเงินหรือปฏิเสธยอดชำระ (Chargeback) ระบบจะหักคืนจำนวน Gems ตามคำสั่งซื้อนั้นและบันทึกใน `wallet_ledger` อัตโนมัติ
+              3. เมื่อมีการคืนเงินหรือปฏิเสธยอดชำระ (Chargeback) ระบบจะหักคืนจำนวน Gems ตามคำสั่งซื้อนั้นและบันทึกใน <code>wallet_ledger</code> อัตโนมัติ (หากยอดไม่พอ ระบบจะบันทึกเป็นยอดค้างชำระและระงับการใช้จ่ายชั่วคราวจนกว่าจะชำระครบ)
             </p>
           </>
         ) : (
           <>
             <h3 className="card__title">Top-Up & Refund Policy</h3>
             <p>
-              1. **Astral Gems** are credited automatically once Stripe confirms settlement via signed server webhook.
+              1. <strong>Astral Gems</strong> are credited automatically once Stripe confirms settlement via signed server webhook.
             </p>
             <p>
-              2. Duplicate charges or unused Gem packages may be refunded within 7 days by providing the `order_id` from your Transaction History tab.
+              2. Duplicate charges or unused Gem packages may be refunded within 7 days by providing the <code>order_id</code> from your Transaction History tab.
             </p>
             <p>
-              3. Refunded or charged-back orders automatically reverse the credited Gems in `wallet_ledger`.
+              3. Refunded or charged-back orders automatically reverse the credited Gems in <code>wallet_ledger</code> (any shortfall is recorded as Gem debt and pauses spending until settled).
             </p>
           </>
         )}
@@ -151,7 +151,7 @@ export function ReportContentModal({
         className="stack"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (reason.trim().length < 3) return
+          if (busy || reason.trim().length < 3) return
           setBusy(true)
           setError('')
           try {
@@ -169,7 +169,7 @@ export function ReportContentModal({
             ? ['ข้อความไม่เหมาะสม / หยาบคาย', 'สแปมหรือโฆษณา', 'ลิงก์หลอกลวง / อันตราย']
             : ['Inappropriate / offensive content', 'Spam or advertising', 'Suspicious / unsafe link']
           ).map((preset) => (
-            <button key={preset} type="button" className="btn btn--sm" onClick={() => setReason(preset)}>
+            <button key={preset} type="button" className="btn btn--sm" disabled={busy} onClick={() => setReason(preset)}>
               {preset}
             </button>
           ))}
@@ -212,15 +212,17 @@ export function DeleteAccountSection({ onDelete }: { onDelete: () => Promise<voi
       </div>
       <p className="field__hint" style={{ margin: 0 }}>
         {isTh
-          ? 'คุณสามารถลบโปรไฟล์ เกาะที่เผยแพร่ และโคมอวยพรทั้งหมดของคุณออกจากระบบอย่างถาวรได้'
-          : 'Permanently delete your profile, published islands, and authored wish lanterns from our servers.'}
+          ? 'คุณสามารถลบบัญชี โปรไฟล์ เกาะที่เผยแพร่ และโคมอวยพรทั้งหมดของคุณออกจากระบบอย่างถาวรได้'
+          : 'Permanently delete your account, profile, published islands, and authored wish lanterns from our servers.'}
       </p>
       {error ? <ErrorNote>{error}</ErrorNote> : null}
       <ConfirmButton
         className="btn btn--sm btn--danger"
+        disabled={busy}
         ariaLabel={isTh ? 'ลบบัญชีและข้อมูลทั้งหมด' : 'Delete account and data'}
         confirmText={isTh ? 'กดอีกครั้งเพื่อยืนยันการลบถาวร' : 'Click again to permanently delete'}
         onConfirm={async () => {
+          if (busy) return
           setBusy(true)
           setError('')
           try {

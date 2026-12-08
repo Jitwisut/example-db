@@ -188,11 +188,15 @@ export const ACTIVE_SEASON_DEFAULT: SeasonInfo = {
 }
 
 export function computePackageGems(pkg: TopUpPackage, isFirstTopUp: boolean): number {
-  return pkg.gemsAmount + pkg.bonusGems + (isFirstTopUp ? pkg.firstTopUpBonusGems : 0)
+  const base = Number.isFinite(pkg.gemsAmount) ? pkg.gemsAmount : 0
+  const bonus = Number.isFinite(pkg.bonusGems) ? pkg.bonusGems : 0
+  const first = isFirstTopUp && Number.isFinite(pkg.firstTopUpBonusGems) ? pkg.firstTopUpBonusGems : 0
+  return Math.max(0, Math.round(base + bonus + first))
 }
 
 export function computeBlueprintRevenueSplit(priceGems: number): { creatorShare: number; platformFee: number } {
-  const clean = Math.max(0, Math.round(priceGems))
+  const safe = Number.isFinite(priceGems) ? priceGems : 0
+  const clean = Math.max(0, Math.round(safe))
   const creatorShare = Math.floor(clean * 0.7)
   return { creatorShare, platformFee: clean - creatorShare }
 }

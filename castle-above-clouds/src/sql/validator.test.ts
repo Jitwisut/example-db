@@ -154,8 +154,115 @@ describe('World snapshot quota & integrity validator', () => {
     }
     expect(validateSnapshot(httpPins, []).ok).toBe(false)
 
+    // Default safe-world SQL (triggers / Magic Wand) blocks world_pins & world_triggers
     expect(
       validateSafeWorldSql("INSERT INTO world_pins (building_id, label, url) VALUES (1, 'GitHub', 'https://github.com');").ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO world_triggers (name, event_type, sql_action) VALUES ('x', 'on_visit', 'SELECT 1');").ok,
+    ).toBe(false)
+    // Trusted action_log replay explicitly opts into allowMetaTables
+    expect(
+      validateSafeWorldSql(
+        "INSERT INTO world_pins (building_id, label, url) VALUES (1, 'GitHub', 'https://github.com');",
+        6,
+        { allowMetaTables: true },
+      ).ok,
     ).toBe(true)
+  })
+
+  it('blocks quoted-identifier quote-desync, comma-joins, pragma_*, RECURSIVE CTE, zeroblob, and string-concat cosmetic bypasses', () => {
+    // CRITICAL-03: Quoted identifier containing single quotes must not desync lexer
+    expect(
+      validateSafeWorldSql(`UPDATE buildings SET name = "a'b"; DROP TABLE islands; --' WHERE id = 1;`).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql(`SELECT * FROM "islands'a"; PRAGMA user_version = 1; --'`).ok,
+    ).toBe(false)
+    // HIGH-12: Comma-joins, pragma_* TVFs, RECURSIVE, zeroblob, action_log
+    expect(validateSafeWorldSql('UPDATE islands SET name = (SELECT sql_text FROM islands, action_log LIMIT 1);').ok).toBe(false)
+    expect(validateSafeWorldSql('UPDATE islands SET name = (SELECT name FROM pragma_table_list LIMIT 1);').ok).toBe(false)
+    expect(validateSafeWorldSql('WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) UPDATE islands SET altitude = (SELECT max(x) FROM c);').ok).toBe(false)
+    expect(validateSafeWorldSql('UPDATE buildings SET name = hex(zeroblob(1000000));').ok).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, 'sky_' || 'dragon');", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, char(115,107,121));", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+  })
+
+  it('disambiguates roof:crystal vs biome:crystal independently', () => {
+    // Owning roof:crystal allows crystal roof, NOT crystal biome
+    expect(
+      validateSafeWorldSql("UPDATE buildings SET roof_color = 'crystal' WHERE id = 1;", 6, {
+        unlockedItems: ['roof:crystal'],
+      }).ok,
+    ).toBe(true)
+    expect(
+      validateSafeWorldSql("INSERT OR REPLACE INTO world_meta (key, value) VALUES ('biome', 'crystal');", 6, {
+        unlockedItems: ['roof:crystal'],
+      }).ok,
+    ).toBe(false)
+    // Owning biome:crystal allows crystal biome, NOT crystal roof
+    expect(
+      validateSafeWorldSql("INSERT OR REPLACE INTO world_meta (key, value) VALUES ('biome', 'crystal');", 6, {
+        unlockedItems: ['biome:crystal'],
+      }).ok,
+    ).toBe(true)
+    expect(
+      validateSafeWorldSql("UPDATE buildings SET roof_color = 'crystal' WHERE id = 1;", 6, {
+        unlockedItems: ['biome:crystal'],
+      }).ok,
+    ).toBe(false)
+  })
+
+  it('blocks CTE name poisoning, parenthesized tables, subquery/post-JOIN comma-joins, string-synthesis functions, and hex blobs', () => {
+    // CTE name poisoning attempting to write to world_pins or disallowed tables
+    expect(
+      validateSafeWorldSql(
+        "WITH world_pins AS (SELECT 1) INSERT INTO world_pins (building_id, label, url) VALUES (1, 'x', 'https://evil.test');",
+      ).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql('WITH ghost AS (SELECT 1) DELETE FROM ghost;').ok,
+    ).toBe(false)
+    // Parenthesized non-subquery table references
+    expect(validateSafeWorldSql('SELECT * FROM (world_pins);').ok).toBe(false)
+    expect(validateSafeWorldSql('SELECT * FROM (islands);').ok).toBe(false)
+    // Subquery and post-JOIN comma-joins
+    expect(validateSafeWorldSql('SELECT * FROM (SELECT 1) t, islands;').ok).toBe(false)
+    expect(validateSafeWorldSql('SELECT * FROM islands JOIN buildings ON buildings.island_id = islands.id, lanterns;').ok).toBe(false)
+    // Legitimate USING/IN/CTE commas remain allowed
+    expect(
+      validateSafeWorldSql(
+        'WITH a AS (SELECT id FROM islands), b AS (SELECT island_id FROM buildings) SELECT a.id FROM a JOIN b ON b.island_id = a.id WHERE a.id IN (1, 2);',
+      ).ok,
+    ).toBe(true)
+    // SQLite 3.49+ string-synthesis & JSON functions + hex blob literals blocked in triggers/wand
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, replace('skyXdragon','X','_'));", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, printf('%s_%s','sky','dragon'));", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("INSERT INTO decorations (island_id, kind) VALUES (1, concat('sky_', 'dragon'));", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateSafeWorldSql("UPDATE buildings SET roof_color = cast(X'6372797374616C' as text);", 6, {
+        unlockedItems: [],
+      }).ok,
+    ).toBe(false)
   })
 })

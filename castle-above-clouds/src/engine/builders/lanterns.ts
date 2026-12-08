@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { GuestLantern, LanternRow } from '../../sql/types'
 import { lightColor } from '../colors'
+import { disposeObject3D } from '../dispose'
 import { mesh } from '../geometry'
 import type { MaterialBundle } from '../materials'
 import type { TextureBundle } from '../textures'
@@ -101,6 +102,7 @@ export interface GuestLanternMeshItem {
   group: THREE.Group
   proxy: THREE.Mesh
   halo: THREE.Sprite
+  tierScale: number
   baseRadius: number
   baseHeight: number
   angle: number
@@ -124,6 +126,7 @@ export class GuestLanternSystem {
     for (const [id, item] of this.items) {
       if (!nextIds.has(id)) {
         this.group.remove(item.group)
+        disposeObject3D(item.group, { sharedTextures: this.TEX.sharedSet })
         const idx = this.pickables.indexOf(item.proxy)
         if (idx >= 0) this.pickables.splice(idx, 1)
         this.items.delete(id)
@@ -202,8 +205,10 @@ export class GuestLanternSystem {
       this.pickables.push(proxy)
 
       const baseRadius = 11.5 + (idx % 5) * 1.75
-      const baseHeight = Number(data.orbit_height) || 5.2 + (idx % 4) * 1.4
-      const angle = Number(data.orbit_angle) || idx * 1.35
+      const rawHeight = Number(data.orbit_height)
+      const baseHeight = Number.isFinite(rawHeight) && rawHeight > 0 ? Math.min(30, rawHeight) : 5.2 + (idx % 4) * 1.4
+      const rawAngle = Number(data.orbit_angle)
+      const angle = Number.isFinite(rawAngle) ? rawAngle : idx * 1.35
 
       g.position.set(Math.cos(angle) * baseRadius, animateNew ? -2 : baseHeight, Math.sin(angle) * baseRadius)
       this.group.add(g)
@@ -213,6 +218,7 @@ export class GuestLanternSystem {
         group: g,
         proxy,
         halo,
+        tierScale,
         baseRadius,
         baseHeight,
         angle,
@@ -234,7 +240,17 @@ export class GuestLanternSystem {
       )
       item.group.rotation.y = -item.angle
       const pulse = 1 + Math.sin(elapsed * 4.2 + item.angle * 5) * 0.08
-      item.halo.scale.setScalar(1.85 * pulse)
+      item.halo.scale.setScalar(1.85 * item.tierScale * pulse)
     }
+  }
+
+  dispose() {
+    for (const item of this.items.values()) {
+      this.group.remove(item.group)
+      disposeObject3D(item.group, { sharedTextures: this.TEX.sharedSet })
+    }
+    this.items.clear()
+    this.pickables.length = 0
+    this.group.parent?.remove(this.group)
   }
 }

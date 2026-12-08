@@ -1,6 +1,5 @@
 import { type SupabaseClient, createClient } from '@supabase/supabase-js'
 import { ECONOMY, canPurchaseCosmetic } from '../domain/cosmetics'
-import { ACTIVE_SEASON_DEFAULT } from '../domain/wallet'
 import type {
   ActionLogRow,
   BlueprintItem,
@@ -106,11 +105,29 @@ function normalizeProfileRow(raw: Record<string, unknown>): Profile {
     max_world_slots: typeof raw.max_world_slots === 'number' ? raw.max_world_slots : 2,
     first_topup_claimed: Boolean(raw.first_topup_claimed),
     creator_credits: typeof raw.creator_credits === 'number' ? raw.creator_credits : 0,
+    creator_stardust_earned: typeof raw.creator_stardust_earned === 'number' ? raw.creator_stardust_earned : 0,
+    gem_debt: typeof raw.gem_debt === 'number' ? raw.gem_debt : 0,
+    account_frozen: Boolean(raw.account_frozen),
     unlocked_items: Array.isArray(raw.unlocked_items) ? (raw.unlocked_items as string[]) : [],
     badges: Array.isArray(raw.badges) ? (raw.badges as string[]) : [],
     is_admin: Boolean(raw.is_admin),
     created_at: String(raw.created_at ?? new Date().toISOString()),
   }
+}
+
+function isValidDraftBundle(v: unknown): v is DraftBundle {
+  if (!v || typeof v !== 'object') return false
+  const obj = v as Record<string, unknown>
+  const snap = obj.snapshot as Record<string, unknown> | undefined
+  return Boolean(
+    snap &&
+      typeof snap === 'object' &&
+      snap.meta &&
+      typeof snap.meta === 'object' &&
+      Array.isArray(snap.islands) &&
+      Array.isArray(snap.buildings) &&
+      Array.isArray(obj.actionLog),
+  )
 }
 
 export class SupabaseRepository implements CloudRepository {
@@ -125,26 +142,62 @@ export class SupabaseRepository implements CloudRepository {
     this.client = createClient(url, anonKey)
   }
 
+  private async fetchMyFullProfile(): Promise<Profile | null> {
+    const { data, error } = await this.client.rpc('get_my_profile')
+    if (!error) {
+      return data ? normalizeProfileRow(data as Record<string, unknown>) : null
+    }
+    // Fallback for pre-011 databases where get_my_profile() is not yet installed
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      const { data: userData } = await this.client.auth.getUser()
+      const uid = userData.user?.id
+      if (!uid) return null
+      const { data: row, error: selErr } = await this.client.from('profiles').select('*').eq('id', uid).maybeSingle()
+      if (selErr) throw new Error(selErr.message)
+      return row ? normalizeProfileRow(row as Record<string, unknown>) : null
+    }
+    throw new Error(error.message)
+  }
+
   private async ensureProfile(userId: string, email: string, metadata: { username?: string; full_name?: string } = {}): Promise<Profile> {
-    const { data: existing, error: lookupError } = await this.client.from('profiles').select('*').eq('id', userId).maybeSingle()
-    if (lookupError) throw new Error(lookupError.message)
-    if (existing) return normalizeProfileRow(existing as Record<string, unknown>)
+    const existing = await this.fetchMyFullProfile()
+    if (existing) return existing
 
     const base = sanitizeUsername(metadata.username || email.split('@')[0] || 'architect') || 'architect'
-    const suffix = userId.slice(0, 4)
-    const username = (base.length >= 3 ? base : `${base}_${suffix}`).slice(0, 24)
-    const { data, error } = await this.client
-      .from('profiles')
-      .upsert({
-        id: userId,
-        username,
-        display_name: metadata.full_name || email.split('@')[0] || 'Sky Architect',
-        avatar_url: null,
-      })
-      .select()
-      .single()
-    if (error) throw new Error(error.message)
-    return normalizeProfileRow(data as Record<string, unknown>)
+    const displayName = String(metadata.full_name || email.split('@')[0] || 'Sky Architect').trim().slice(0, 40) || 'Sky Architect'
+    const candidates = [
+      (base.length >= 3 ? base : `${base}_${userId.slice(0, 4)}`).slice(0, 24),
+      `${base.slice(0, 17)}_${userId.slice(0, 6)}`,
+      `${base.slice(0, 15)}_${Math.random().toString(36).slice(2, 8)}`,
+    ]
+
+    let lastError: string | null = null
+    for (const username of candidates) {
+      const { error } = await this.client
+        .from('profiles')
+        .upsert(
+          {
+            id: userId,
+            username,
+            display_name: displayName,
+            avatar_url: null,
+          },
+          { onConflict: 'id' },
+        )
+        .select('id')
+        .single()
+      if (!error) {
+        const created = await this.fetchMyFullProfile()
+        if (created) return created
+      } else {
+        lastError = error.message
+        // Retry only on username unique-constraint collision (23505)
+        if (error.code !== '23505') {
+          throw new Error(error.message)
+        }
+      }
+    }
+    throw new Error(lastError ?? 'ไม่สามารถสร้างโปรไฟล์ได้')
   }
 
   async getAccessToken(): Promise<string | null> {
@@ -165,19 +218,37 @@ export class SupabaseRepository implements CloudRepository {
   }
 
   onAuthChange(cb: (session: AuthSession | null) => void): () => void {
-    const { data } = this.client.auth.onAuthStateChange(async (_evt, supaSession) => {
+    let seq = 0
+    let disposed = false
+    const { data } = this.client.auth.onAuthStateChange((_evt, supaSession) => {
+      const mySeq = ++seq
       if (!supaSession?.user) {
         cb(null)
         return
       }
-      try {
-        const profile = await this.ensureProfile(supaSession.user.id, supaSession.user.email ?? '', supaSession.user.user_metadata)
-        cb({ userId: supaSession.user.id, email: supaSession.user.email ?? '', profile })
-      } catch {
-        cb(null)
-      }
+      const user = supaSession.user
+      // Defer async Supabase queries outside GoTrue's internal auth lock to prevent deadlocks
+      setTimeout(() => {
+        if (disposed || mySeq !== seq) return
+        void this.ensureProfile(user.id, user.email ?? '', user.user_metadata)
+          .then((profile) => {
+            if (disposed || mySeq !== seq) return
+            cb({ userId: user.id, email: user.email ?? '', profile })
+          })
+          .catch((err) => {
+            if (disposed || mySeq !== seq) return
+            const msg = err instanceof Error ? err.message : String(err)
+            if (/permanently deleted|jwt|invalid|expired/i.test(msg)) {
+              cb(null)
+            }
+          })
+      }, 0)
     })
-    return () => data.subscription.unsubscribe()
+    return () => {
+      disposed = true
+      seq++
+      data.subscription.unsubscribe()
+    }
   }
 
   async signInWithGoogle(): Promise<AuthSession | null> {
@@ -235,7 +306,9 @@ export class SupabaseRepository implements CloudRepository {
   loadLocalDraft(): DraftBundle | null {
     try {
       const raw = localStorage.getItem(DRAFT_KEY)
-      return raw ? (JSON.parse(raw) as DraftBundle) : null
+      if (!raw) return null
+      const parsed: unknown = JSON.parse(raw)
+      return isValidDraftBundle(parsed) ? parsed : null
     } catch {
       return null
     }
@@ -252,15 +325,21 @@ export class SupabaseRepository implements CloudRepository {
   private async uploadThumbnailToStorage(userId: string, slug: string, dataUrl?: string | null): Promise<string | null> {
     if (!dataUrl || !dataUrl.startsWith('data:image/')) return null
     try {
-      const res = await fetch(dataUrl)
-      const blob = await res.blob()
+      // Decode base64 data URL directly instead of fetch(dataUrl) so strict CSP connect-src never blocks uploads
+      const match = dataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i)
+      if (!match) return null
+      const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
+      const binary = atob(match[2].replace(/\s+/g, ''))
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+      const blob = new Blob([bytes], { type: mime })
       const path = `${userId}/${slug}.jpg`
       const { error } = await this.client.storage
         .from('world-thumbnails')
-        .upload(path, blob, { upsert: true, contentType: blob.type || 'image/jpeg' })
+        .upload(path, blob, { upsert: true, contentType: mime })
       if (error) return null
       const { data } = this.client.storage.from('world-thumbnails').getPublicUrl(path)
-      return data?.publicUrl ?? null
+      return data?.publicUrl ? `${data.publicUrl}?v=${Date.now()}` : null
     } catch {
       return null
     }
@@ -277,18 +356,22 @@ export class SupabaseRepository implements CloudRepository {
     if (slug.length < 3) throw new Error('ลิงก์เกาะต้องมีอย่างน้อย 3 ตัวอักษร')
 
     const uploadedUrl = await this.uploadThumbnailToStorage(session.userId, slug, input.thumbnailDataUrl)
+    const safeTitle = (input.title.trim() || input.snapshot.meta.title).slice(0, 60)
     const payload: Record<string, unknown> = {
       ...(input.worldId ? { id: input.worldId } : {}),
       owner_id: session.userId,
       slug,
-      title: input.title.trim() || input.snapshot.meta.title,
+      title: safeTitle,
       weather: input.snapshot.meta.weather,
       snapshot: input.snapshot,
       action_log: input.actionLog,
       stats: check.stats,
-      thumbnail_url: uploadedUrl,
-      thumbnail_data_url: uploadedUrl ? null : (input.thumbnailDataUrl ?? null),
       is_public: input.isPublic,
+      ...(uploadedUrl
+        ? { thumbnail_url: uploadedUrl, thumbnail_data_url: null }
+        : input.thumbnailDataUrl
+          ? { thumbnail_data_url: input.thumbnailDataUrl }
+          : {}),
       ...(input.giftMeta !== undefined ? { gift_meta: input.giftMeta } : {}),
     }
     const worlds = this.client.from('worlds')
@@ -348,14 +431,24 @@ export class SupabaseRepository implements CloudRepository {
     return data ? mapWorldRow(data as WorldRowWithProfile) : null
   }
 
-  async listPublicWorlds(sort: 'recent' | 'popular' | 'elo' = 'popular'): Promise<PublishedWorld[]> {
+  async listPublicWorlds(sort: 'recent' | 'popular' | 'elo' = 'popular', limit = 40): Promise<PublishedWorld[]> {
     const col = sort === 'elo' ? 'elo_rating' : sort === 'popular' ? 'visit_count' : 'updated_at'
     const { data, error } = await this.client
       .from('worlds')
       .select('*, profiles(username, display_name)')
       .eq('is_public', true)
       .order(col, { ascending: false })
-      .limit(40)
+      .limit(Math.max(1, Math.min(100, limit)))
+    if (error) throw new Error(error.message)
+    return ((data ?? []) as WorldRowWithProfile[]).map(mapWorldRow)
+  }
+
+  async listAllWorldsForAdmin(): Promise<PublishedWorld[]> {
+    const { data, error } = await this.client
+      .from('worlds')
+      .select('*, profiles(username, display_name)')
+      .order('updated_at', { ascending: false })
+      .limit(60)
     if (error) throw new Error(error.message)
     return ((data ?? []) as WorldRowWithProfile[]).map(mapWorldRow)
   }
@@ -406,6 +499,8 @@ export class SupabaseRepository implements CloudRepository {
         thumbnail_url: (row.thumbnail_url as string | null) ?? null,
         thumbnail_data_url: (row.thumbnail_url as string | null) ?? (row.thumbnail_data_url as string | null) ?? null,
         is_public: Boolean(row.is_public),
+        is_featured_event: Boolean(row.is_featured_event),
+        gift_meta: (row.gift_meta as GiftIslandMeta | null) ?? null,
         visit_count: Number(row.visit_count ?? 0),
         elo_rating: Number(row.elo_rating ?? 1200),
         crown_rank: (row.crown_rank as number | null) ?? null,
@@ -413,7 +508,7 @@ export class SupabaseRepository implements CloudRepository {
         updated_at: String(row.updated_at ?? ''),
       }))
     }
-    return this.listPublicWorlds(sort)
+    return this.listPublicWorlds(sort, limit)
   }
 
   async releaseGuestLantern(worldId: string, input: ReleaseLanternInput): Promise<GuestLantern> {
@@ -448,25 +543,39 @@ export class SupabaseRepository implements CloudRepository {
     return data as GuestLantern
   }
 
-  async deleteGuestLantern(_worldId: string, lanternId: string): Promise<void> {
-    const { error } = await this.client.from('guest_lanterns').delete().eq('id', lanternId)
+  async deleteGuestLantern(worldId: string, lanternId: string): Promise<void> {
+    const { data, error } = await this.client
+      .from('guest_lanterns')
+      .delete()
+      .eq('id', lanternId)
+      .eq('world_id', worldId)
+      .select('id')
     if (error) throw new Error(error.message)
+    if (!data || data.length === 0) throw new Error('ไม่สามารถลบโคมนี้ได้หรือไม่มีสิทธิ์')
   }
 
   /* ==================== PHASE 2 SUPABASE METHODS ==================== */
 
   async listSharedSkyWorlds(limit = 30): Promise<PublishedWorld[]> {
-    const list = await this.listPublicWorlds('elo')
+    const list = await this.listPublicWorlds('elo', limit)
     return list.slice(0, limit)
   }
 
   async listChallenges(): Promise<Challenge[]> {
     const { data, error } = await this.client
       .from('challenges')
-      .select('*')
+      .select('*, winner:worlds!challenges_winner_world_id_fkey(title, profiles(username))')
       .order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
-    return (data ?? []) as Challenge[]
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
+      const winner = row.winner as { title?: string; profiles?: { username?: string } | Array<{ username?: string }> | null } | null | undefined
+      const winnerProf = Array.isArray(winner?.profiles) ? winner?.profiles[0] : winner?.profiles
+      return {
+        ...(row as unknown as Challenge),
+        winner_title: winner?.title ?? (row.winner_title as string | null | undefined) ?? null,
+        winner_username: winnerProf?.username ?? (row.winner_username as string | null | undefined) ?? null,
+      }
+    })
   }
 
   async getActiveChallenge(): Promise<Challenge | null> {
@@ -482,7 +591,7 @@ export class SupabaseRepository implements CloudRepository {
       .order('elo_rating', { ascending: false })
     if (error) throw new Error(error.message)
     return (data ?? [])
-      .filter((row: { worlds: WorldRowWithProfile | null }) => Boolean(row.worlds))
+      .filter((row: { worlds: WorldRowWithProfile | null }) => Boolean(row.worlds && row.worlds.is_public))
       .map((row: Record<string, unknown>, idx: number) => {
         const baseWorld = mapWorldRow(row.worlds as WorldRowWithProfile)
         const frozenSnap = row.submitted_snapshot as WorldSnapshot | null | undefined
@@ -565,8 +674,15 @@ export class SupabaseRepository implements CloudRepository {
       p_challenge_id: challengeId,
       p_exclude_pairs: recentPairKeys,
     })
-    if (!rpcErr && rpcData && (rpcData as DuelMatchup).entryA && (rpcData as DuelMatchup).entryB) {
-      return rpcData as DuelMatchup
+    if (!rpcErr) {
+      if (rpcData && (rpcData as DuelMatchup).entryA && (rpcData as DuelMatchup).entryB) {
+        return rpcData as DuelMatchup
+      }
+      // Server definitively reports no eligible/unjudged pairs left — do NOT fall back to full-table scan
+      return null
+    }
+    if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+      throw new Error(rpcErr.message)
     }
 
     const { data: chData } = await this.client.from('challenges').select('*').eq('id', challengeId).maybeSingle()
@@ -609,7 +725,7 @@ export class SupabaseRepository implements CloudRepository {
     return data as DuelVoteResult
   }
 
-  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; unlocked_items: string[] }> {
+  async unlockCosmetic(itemKey: string): Promise<{ stardust: number; gems?: number; unlocked_items: string[] }> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนปลดล็อก')
     const check = canPurchaseCosmetic(
@@ -625,23 +741,26 @@ export class SupabaseRepository implements CloudRepository {
       p_cost: check.item.cost,
     })
     if (error) throw new Error(error.message)
-    return data as { stardust: number; unlocked_items: string[] }
+    return data as { stardust: number; gems?: number; unlocked_items: string[] }
   }
 
   async createChallenge(input: CreateChallengeInput): Promise<Challenge> {
+    const slug = sanitizeSlug(input.slug || input.title)
+    if (slug.length < 3) throw new Error('Slug โจทย์ต้องมีอย่างน้อย 3 ตัวอักษร')
+    const durationDays = Number.isFinite(input.durationDays) ? Math.max(1, Math.min(90, Math.round(input.durationDays))) : 7
     const now = new Date()
     const { data, error } = await this.client
       .from('challenges')
       .insert({
-        slug: sanitizeSlug(input.slug || input.title),
-        title: input.title,
-        thai_title: input.thai_title,
-        theme_prompt: input.theme_prompt,
+        slug,
+        title: input.title.trim(),
+        thai_title: input.thai_title.trim() || input.title.trim(),
+        theme_prompt: input.theme_prompt.trim(),
         recommended_weather: input.recommended_weather,
         budget: input.budget,
         status: 'active',
         starts_at: now.toISOString(),
-        ends_at: new Date(now.getTime() + Math.max(1, input.durationDays) * 24 * 3600 * 1000).toISOString(),
+        ends_at: new Date(now.getTime() + durationDays * 24 * 3600 * 1000).toISOString(),
       })
       .select()
       .single()
@@ -859,6 +978,14 @@ export class SupabaseRepository implements CloudRepository {
       .eq('guild_id', guildId)
       .eq('world_id', worldId)
     if (error) throw new Error(error.message)
+    // Clean up empty guild if the departing member was the last member & owner
+    const { count } = await this.client
+      .from('sky_guild_members')
+      .select('world_id', { count: 'exact', head: true })
+      .eq('guild_id', guildId)
+    if (count === 0) {
+      await this.client.from('sky_guilds').delete().eq('id', guildId)
+    }
   }
 
   async awardBlitzReward(
@@ -925,6 +1052,44 @@ export class SupabaseRepository implements CloudRepository {
   }
 
   async deleteMyAccountData(): Promise<{ deleted: boolean; worldsRemoved: number }> {
+    const token = await this.getAccessToken()
+    if (token) {
+      try {
+        const res = await fetch(`${this.supabaseUrl}/functions/v1/delete-account`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: this.anonKey,
+            Authorization: `Bearer ${token}`,
+          },
+          body: '{}',
+          signal: AbortSignal.timeout(10000),
+        })
+        if (res.ok) {
+          const json = (await res.json()) as {
+            ok?: boolean
+            deleted?: boolean
+            authDeleted?: boolean
+            worldsRemoved?: number
+            error?: string
+          }
+          if (json.ok === false || json.authDeleted === false) {
+            throw new Error(json.error ?? 'Failed to delete authentication identity')
+          }
+          await this.signOut()
+          return { deleted: Boolean(json.deleted ?? true), worldsRemoved: Number(json.worldsRemoved ?? 0) }
+        }
+        // Only fall back to RPC if the delete-account Edge Function is not deployed (404)
+        if (res.status !== 404) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string }
+          throw new Error(errJson.error ?? 'Failed to erase account data')
+        }
+      } catch (err) {
+        if (err instanceof Error && !/fetch|abort|network/i.test(err.message)) {
+          throw err
+        }
+      }
+    }
     const { data, error } = await this.client.rpc('delete_my_account_data')
     if (error) throw new Error(error.message)
     await this.signOut()
@@ -964,8 +1129,9 @@ export class SupabaseRepository implements CloudRepository {
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ packageId }),
+      signal: AbortSignal.timeout(10000),
     })
-    const json = (await res.json()) as {
+    const json = (await res.json().catch(() => ({}))) as {
       ok?: boolean
       error?: string
       orderId?: string
@@ -1022,7 +1188,18 @@ export class SupabaseRepository implements CloudRepository {
   ): Promise<{ gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number; message: string }> {
     const { data, error } = await this.client.rpc('redeem_promo_code', { p_code: code })
     if (error) throw new Error(error.message)
-    return data as { gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number; message: string }
+    const row = data as {
+      ok?: boolean
+      error?: string
+      gemsAwarded?: number
+      stardustAwarded?: number
+      aiCreditsAwarded?: number
+      message?: string
+    } | null
+    if (row && row.ok === false) {
+      throw new Error(row.error || 'Promo code could not be redeemed')
+    }
+    return row as { gemsAwarded: number; stardustAwarded: number; aiCreditsAwarded: number; message: string }
   }
 
   /* ==================== ISLAND TROPHIES & SKY SEASON PASS ==================== */
@@ -1038,14 +1215,16 @@ export class SupabaseRepository implements CloudRepository {
   }
 
   async getActiveSeason(): Promise<{ season: SeasonInfo; progress: SeasonProgress } | null> {
-    const { data: sData } = await this.client
+    const { data: sData, error: sErr } = await this.client
       .from('seasons')
       .select('*')
       .eq('is_active', true)
       .order('starts_at', { ascending: false })
       .limit(1)
       .maybeSingle()
-    const season = (sData as SeasonInfo | null) ?? ACTIVE_SEASON_DEFAULT
+    if (sErr) throw new Error(sErr.message)
+    if (!sData) return null
+    const season = sData as SeasonInfo
     const session = await this.getSession()
     if (!session) {
       return {
@@ -1053,12 +1232,13 @@ export class SupabaseRepository implements CloudRepository {
         progress: { season_id: season.id, xp: 0, has_premium: false, claimed_free_levels: [], claimed_premium_levels: [] },
       }
     }
-    const { data: pData } = await this.client
+    const { data: pData, error: pErr } = await this.client
       .from('season_progress')
       .select('*')
       .eq('season_id', season.id)
       .eq('user_id', session.userId)
       .maybeSingle()
+    if (pErr) throw new Error(pErr.message)
     return {
       season,
       progress: (pData as SeasonProgress | null) ?? {
@@ -1102,6 +1282,13 @@ export class SupabaseRepository implements CloudRepository {
   async publishBlueprint(input: PublishBlueprintInput): Promise<BlueprintItem> {
     const session = await this.getSession()
     if (!session) throw new Error('กรุณาเข้าสู่ระบบก่อนลงขายแบบแปลน')
+    const title = input.title.trim()
+    if (title.length < 3 || title.length > 60) {
+      throw new Error('ชื่อแบบแปลนต้องมี 3–60 ตัวอักษร')
+    }
+    const description = input.description.trim().slice(0, 240)
+    const rawPrice = Number(input.priceGems)
+    if (!Number.isFinite(rawPrice)) throw new Error('ราคาแบบแปลนไม่ถูกต้อง')
     const check = validateSnapshot(input.snapshot, [], { unlockedItems: session.profile.unlocked_items })
     if (!check.ok) throw new Error(check.errors[0])
 
@@ -1110,11 +1297,11 @@ export class SupabaseRepository implements CloudRepository {
       .insert({
         creator_id: session.userId,
         source_world_id: input.sourceWorldId ?? null,
-        title: input.title.trim(),
-        description: input.description.trim(),
+        title,
+        description,
         kind: input.kind,
         snapshot: input.snapshot,
-        price_gems: Math.max(5, Math.min(2000, Math.round(input.priceGems))),
+        price_gems: Math.max(5, Math.min(2000, Math.round(rawPrice))),
       })
       .select()
       .single()
@@ -1137,8 +1324,12 @@ export class SupabaseRepository implements CloudRepository {
     }
   }
 
-  async purchaseBlueprint(blueprintId: string): Promise<{ blueprint: BlueprintItem; gems: number }> {
-    const { data, error } = await this.client.rpc('purchase_blueprint', { p_blueprint_id: blueprintId })
+  async purchaseBlueprint(blueprintId: string, expectedPriceGems?: number): Promise<{ blueprint: BlueprintItem; gems: number }> {
+    const args: Record<string, unknown> = { p_blueprint_id: blueprintId }
+    if (expectedPriceGems !== undefined && Number.isFinite(expectedPriceGems)) {
+      args.p_expected_price_gems = Math.round(expectedPriceGems)
+    }
+    const { data, error } = await this.client.rpc('purchase_blueprint', args)
     if (error) throw new Error(error.message)
     const result = data as { gems: number; blueprint: BlueprintItem }
     return { gems: result.gems, blueprint: { ...result.blueprint, owned: true } }
@@ -1156,6 +1347,29 @@ export class SupabaseRepository implements CloudRepository {
     })
     if (error) return null
     return data as ServerBlitzMatch
+  }
+
+  async joinServerBlitzMatch(roomCode: string): Promise<ServerBlitzMatch | null> {
+    const { data, error } = await this.client.rpc('join_blitz_match_by_code', {
+      p_room_code: roomCode,
+    })
+    if (error) return null
+    return data as ServerBlitzMatch
+  }
+
+  async advanceServerBlitzPhase(matchId: string, phase: 'building' | 'touring'): Promise<void> {
+    const { error } = await this.client.rpc('advance_blitz_phase', {
+      p_match_id: matchId,
+      p_phase: phase,
+    })
+    if (error) throw new Error(error.message)
+  }
+
+  async finalizeServerBlitzMatch(matchId: string): Promise<void> {
+    const { error } = await this.client.rpc('finalize_blitz_match', {
+      p_match_id: matchId,
+    })
+    if (error) throw new Error(error.message)
   }
 
   async submitServerBlitzVote(matchId: string, targetUserId: string, stars: number): Promise<void> {

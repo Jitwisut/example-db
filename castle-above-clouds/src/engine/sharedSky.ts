@@ -3,6 +3,7 @@ import type { SkyBridge, SkyGuild, SkyNode } from '../sql/types'
 import { buildChampionCrownMesh } from './builders/decorations'
 import { capShapeGeometry, islandBodyGeometry, outline } from './builders/islands'
 import { lightColor, roofHex } from './colors'
+import { disposeObject3D } from './dispose'
 import { box, cone, cyl, mesh } from './geometry'
 import type { MaterialBundle } from './materials'
 import { mulberry32 } from './noise'
@@ -70,8 +71,10 @@ function buildWorldLodGroup(
   const lod = new THREE.LOD()
   const snap = node.world.snapshot
   const mainIsl = snap.islands[0] ?? { id: 1, radius: 6.5, seed: 101 }
-  const r = Math.max(3.2, Math.min(7.5, (Number(mainIsl.radius) || 6.5) * 0.72))
-  const seed = Number(mainIsl.seed) || node.rank * 73
+  const rawR = Number(mainIsl.radius)
+  const r = Math.max(3.2, Math.min(7.5, (Number.isFinite(rawR) && rawR > 0 ? rawR : 6.5) * 0.72))
+  const rawSeed = Number(mainIsl.seed)
+  const seed = Number.isFinite(rawSeed) ? rawSeed : node.rank * 73
   const rad = outline(r, seed, 72)
 
   const primaryRoof = snap.buildings[0]?.roof_color ?? 'red'
@@ -93,8 +96,8 @@ function buildWorldLodGroup(
 
     const buildings = snap.buildings.slice(0, 10)
     buildings.forEach((b, i) => {
-      const bx = b.x !== null ? Number(b.x) * 0.65 : Math.cos(i * 2.1) * r * 0.45
-      const bz = b.z !== null ? Number(b.z) * 0.65 : Math.sin(i * 2.1) * r * 0.45
+      const bx = b.x !== null && Number.isFinite(Number(b.x)) ? Number(b.x) * 0.65 : Math.cos(i * 2.1) * r * 0.45
+      const bz = b.z !== null && Number.isFinite(Number(b.z)) ? Number(b.z) * 0.65 : Math.sin(i * 2.1) * r * 0.45
       const rMat = mats.createRoofMaterial(b.roof_color)
       const type = String(b.type).toLowerCase()
       const bGrp = new THREE.Group()
@@ -244,7 +247,17 @@ export class SharedSkyManager {
     this.scene.add(this.root)
   }
 
+  private disposeSubtree(obj: THREE.Object3D) {
+    disposeObject3D(obj, {
+      sharedMaterials: this.mats.sharedSet,
+      sharedTextures: this.TEX.sharedSet,
+      onDisposeMaterial: this.mats.releaseRoofMaterial,
+    })
+  }
+
   clear() {
+    this.disposeSubtree(this.root)
+    this.disposeSubtree(this.socialGroup)
     this.root.clear()
     this.socialGroup.clear()
     this.items.clear()
@@ -255,8 +268,14 @@ export class SharedSkyManager {
     this.root.visible = false
   }
 
+  dispose() {
+    this.clear()
+    this.scene.remove(this.root)
+  }
+
   /** Render 3D Sky Bridges (timber, lantern_chain, sky_ferry + airship shuttles) & Guild Crest Halos */
   syncSocialLinks(bridges: SkyBridge[], guilds: SkyGuild[], highlightGuildId?: string | null) {
+    this.disposeSubtree(this.socialGroup)
     this.socialGroup.clear()
     this.shuttles.length = 0
     this.guildRings.length = 0

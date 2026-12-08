@@ -96,6 +96,7 @@ export function App() {
 
   const [route, setRoute] = useState<AppRoute>(() => parseRoute(window.location.pathname))
   const [session, setSession] = useState<AuthSession | null>(null)
+  const [sessionReady, setSessionReady] = useState(false)
   const [ready, setReady] = useState(false)
 
   // World state (Phase 1)
@@ -166,6 +167,7 @@ export function App() {
 
   // Phase 1–4 Monetization, Trust, Season Pass & Creator Marketplace state
   const [topUpPackages, setTopUpPackages] = useState<TopUpPackage[]>(repo.mode === 'local' ? TOPUP_PACKAGES : [])
+  const [topUpLoading, setTopUpLoading] = useState(false)
   const [legalModal, setLegalModal] = useState<{ open: boolean; tab: LegalDocTab }>({ open: false, tab: 'privacy' })
   const [reportTarget, setReportTarget] = useState<{ type: 'world' | 'lantern' | 'guild'; id: string; label: string } | null>(null)
   const [seasonOpen, setSeasonOpen] = useState(false)
@@ -182,6 +184,7 @@ export function App() {
   const [marketOpen, setMarketOpen] = useState(false)
   const [blueprints, setBlueprints] = useState<BlueprintItem[]>([])
   const [adminReports, setAdminReports] = useState<ContentReport[]>([])
+  const [adminWorlds, setAdminWorlds] = useState<PublishedWorld[]>([])
 
   // Phase 3: Magic Wand, Living Triggers, Sky Bridges & Guilds, Sky Blitz & Procedural Audio
   const [wandOpen, setWandOpen] = useState(false)
@@ -201,8 +204,18 @@ export function App() {
 
   const blitzSelfIdRef = useRef<string>(`p_${Math.random().toString(36).slice(2, 9)}`)
   const blitzRef = useRef<SkyBlitzController | null>(null)
+  const serverBlitzMatchIdRef = useRef<string | null>(null)
+  const blitzRpcChainRef = useRef<Promise<void>>(Promise.resolve())
+  const blitzRewardClaimingRef = useRef<boolean>(false)
+  const blitzLastTourKeyRef = useRef<string>('')
+  const blitzLastTickSecRef = useRef<string>('')
+  const blitzLastPhaseRef = useRef<string>('')
   const [blitzState, setBlitzState] = useState<BlitzRoomState | null>(null)
   const [blitzRunNonce, setBlitzRunNonce] = useState(0)
+
+  const duelSeqRef = useRef(0)
+  const pendingEquipRef = useRef<CosmeticItem | null>(null)
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const audioRef = useRef<ProceduralAudioEngine | null>(null)
   const [audioMuted, setAudioMuted] = useState<boolean>(() => {
@@ -220,6 +233,8 @@ export function App() {
   const { t, lang, reducedMotion } = usePrefs()
   const tRef = useRef(t)
   tRef.current = t
+  const langRef = useRef(lang)
+  langRef.current = lang
   const colorLabel = (id: string) => {
     const key = `color.${id}` as TKey
     const roofKey = `roof.${id}` as TKey
@@ -231,10 +246,21 @@ export function App() {
   // Toast feedback
   const [toast, setToast] = useState<{ text: string; err?: boolean } | null>(null)
   const notify = useCallback((text: string, err = false) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ text, err })
-    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3600)
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null
+      setToast((cur) => (cur?.text === text ? null : cur))
+    }, 3600)
   }, [])
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const isFramed = typeof window !== 'undefined' && window.top !== window.self
   const isEmbedMode = route.kind === 'embed_slug'
   const isVisitorMode = route.kind === 'visit_slug' || route.kind === 'visit_user' || isEmbedMode
   const isHomeHero = route.kind === 'home'
@@ -244,6 +270,7 @@ export function App() {
   const isBuilderMode = !isHomeHero && !isVisitorMode && !isSkyMode && !isDuelMode && !isBlitzMode
   const canEditIsland = isBuilderMode || (isBlitzMode && blitzState?.phase === 'building')
   const isOwnerOfPublished = Boolean(session && publishedWorld && session.userId === publishedWorld.owner_id)
+  const canSubmitOrSellWorld = isBuilderMode && (!publishedWorld || !session || publishedWorld.owner_id === session.userId)
   const unlockedItems = session?.profile.unlocked_items ?? []
   const unlockedItemsRef = useRef<readonly string[]>(unlockedItems)
   unlockedItemsRef.current = unlockedItems
@@ -251,6 +278,15 @@ export function App() {
   snapshotRef.current = snapshot
   const isVisitorRef = useRef(isVisitorMode)
   isVisitorRef.current = isVisitorMode
+  const routeRef = useRef<AppRoute>(route)
+  routeRef.current = route
+  const loadedOriginRef = useRef<'none' | 'builder' | 'visitor' | 'blitz'>('none')
+  const sessionRef = useRef<AuthSession | null>(session)
+  sessionRef.current = session
+  const publishedWorldRef = useRef<PublishedWorld | null>(publishedWorld)
+  publishedWorldRef.current = publishedWorld
+  const activeGuildFilterRef = useRef<string | null>(activeGuildFilter)
+  activeGuildFilterRef.current = activeGuildFilter
 
   const stats = useMemo(
     () =>
@@ -281,21 +317,53 @@ export function App() {
 
   // Auth listener + handle Stripe Checkout return query params (?topup=success|cancelled)
   useEffect(() => {
-    repo.getSession().then(setSession).catch(() => {})
+    let active = true
+    let topupTimer: ReturnType<typeof setTimeout> | null = null
+    repo
+      .getSession()
+      .then((s) => {
+        if (active) {
+          setSession(s)
+          setSessionReady(true)
+        }
+      })
+      .catch(() => {
+        if (active) setSessionReady(true)
+      })
     const params = new URLSearchParams(window.location.search)
     const topupStatus = params.get('topup')
     if (topupStatus) setShopInitialTab('topup')
     if (topupStatus === 'success') {
       notify(tRef.current('topup.webhookPending'))
       window.history.replaceState({}, '', window.location.pathname)
-      setTimeout(() => {
-        repo.getSession().then(setSession).catch(() => {})
+      topupTimer = setTimeout(() => {
+        repo.getSession().then((s) => {
+          if (active) setSession(s)
+        }).catch(() => {})
       }, 2200)
     } else if (topupStatus === 'cancelled' || topupStatus === 'cancel') {
       notify(tRef.current('topup.cancelled'))
       window.history.replaceState({}, '', window.location.pathname)
     }
-    return repo.onAuthChange(setSession)
+    const unsub = repo.onAuthChange((s) => {
+      if (!active) return
+      const prevUid = sessionRef.current?.userId ?? null
+      const nextUid = s?.userId ?? null
+      setSession(s)
+      setSessionReady(true)
+      if (prevUid !== nextUid) {
+        const curKind = routeRef.current.kind
+        const inVisitor = curKind === 'visit_slug' || curKind === 'visit_user' || curKind === 'embed_slug'
+        if (!inVisitor && publishedWorldRef.current && publishedWorldRef.current.owner_id !== nextUid) {
+          setPublishedWorld(null)
+        }
+      }
+    })
+    return () => {
+      active = false
+      if (topupTimer) clearTimeout(topupTimer)
+      unsub()
+    }
   }, [repo, notify])
 
   // Procedural Web Audio lifecycle (unlock on first user gesture)
@@ -303,16 +371,17 @@ export function App() {
     const engine = new ProceduralAudioEngine()
     audioRef.current = engine
     setAudioMuted(engine.isMuted())
-    const unlockOnce = () => {
-      engine.unlock()
-      window.removeEventListener('pointerdown', unlockOnce)
-      window.removeEventListener('keydown', unlockOnce)
+    const unlockOnGesture = () => {
+      if (engine.unlock() || engine.isRunning()) {
+        window.removeEventListener('pointerdown', unlockOnGesture)
+        window.removeEventListener('keydown', unlockOnGesture)
+      }
     }
-    window.addEventListener('pointerdown', unlockOnce, { passive: true })
-    window.addEventListener('keydown', unlockOnce, { passive: true })
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true })
+    window.addEventListener('keydown', unlockOnGesture, { passive: true })
     return () => {
-      window.removeEventListener('pointerdown', unlockOnce)
-      window.removeEventListener('keydown', unlockOnce)
+      window.removeEventListener('pointerdown', unlockOnGesture)
+      window.removeEventListener('keydown', unlockOnGesture)
       engine.dispose()
       audioRef.current = null
     }
@@ -342,7 +411,12 @@ export function App() {
     async (
       eventType: TriggerEventType,
       ctx: { weather?: WeatherPreset } = {},
-      opts: { snapshotOverride?: WorldSnapshot; singleTrigger?: WorldTriggerRow; ignoreCooldown?: boolean } = {},
+      opts: {
+        snapshotOverride?: WorldSnapshot
+        singleTrigger?: WorldTriggerRow
+        ignoreCooldown?: boolean
+        ignoreCondition?: boolean
+      } = {},
     ) => {
       const db = dbRef.current
       const scene = sceneRef.current
@@ -350,6 +424,9 @@ export function App() {
       if (!db || !scene || !snap) return
       const list = opts.singleTrigger ? [opts.singleTrigger] : (snap.triggers ?? [])
       if (list.length === 0) return
+
+      const startedInVisitor = isVisitorRef.current
+      const startedInBlitz = Boolean(blitzRef.current)
 
       const outcomes = await triggerRuntimeRef.current.dispatch(
         eventType,
@@ -359,20 +436,24 @@ export function App() {
             source: 'trigger',
             summary: `Trigger: ${tr.name}`,
             skipLog: true,
-            unlockedItems: isVisitorRef.current ? undefined : unlockedItemsRef.current,
+            unlockedItems: startedInVisitor ? undefined : unlockedItemsRef.current,
           })
+          // Never apply/save stale trigger output if route mode switched while SQL was running
+          if (isVisitorRef.current !== startedInVisitor || Boolean(blitzRef.current) !== startedInBlitz) {
+            return { ok: false, error: 'Route changed' }
+          }
           if (res.ok) {
             setSnapshot(res.snapshot)
             scene.applySnapshot(res.snapshot, { animate: true })
             setLastSqlTick(`${tr.name}: ${sql.replace(/\s+/g, ' ').slice(0, 72)}`)
-            if (!isVisitorRef.current && !blitzRef.current) {
+            if (!startedInVisitor && !startedInBlitz) {
               repo.saveLocalDraft(res.snapshot, res.actionLog)
             }
           }
           return { ok: res.ok, error: res.run.error }
         },
         ctx,
-        { ignoreCooldown: opts.ignoreCooldown },
+        { ignoreCooldown: opts.ignoreCooldown, ignoreCondition: opts.ignoreCondition },
       )
 
       const fired = outcomes.filter((o) => o.ok)
@@ -432,15 +513,18 @@ export function App() {
 
   const loadNextDuel = useCallback(
     async (challengeOverride?: Challenge | null) => {
+      const seq = ++duelSeqRef.current
       setDuelLoading(true)
       setDuelResult(null)
       try {
         const ch = challengeOverride ?? activeChallengeRef.current ?? (await repo.getActiveChallenge())
+        if (seq !== duelSeqRef.current) return
         if (!ch) {
           setDuelMatchup(null)
           return
         }
         const pair = await repo.getNextDuelMatchup(ch.id, recentDuelPairsRef.current)
+        if (seq !== duelSeqRef.current) return
         setDuelMatchup(pair)
         if (pair && sceneRef.current) {
           const key = [pair.entryA.id, pair.entryB.id].sort().join('::')
@@ -454,9 +538,9 @@ export function App() {
           )
         }
       } catch (err) {
-        notify(friendlyError(err, tRef.current), true)
+        if (seq === duelSeqRef.current) notify(friendlyError(err, tRef.current), true)
       } finally {
-        setDuelLoading(false)
+        if (seq === duelSeqRef.current) setDuelLoading(false)
       }
     },
     [notify, repo],
@@ -496,21 +580,25 @@ export function App() {
 
     if (movingEntity) {
       if (movingEntity.table === 'buildings') {
-        await commitUiMutation(
+        const res = await commitUiMutation(
           'UPDATE buildings SET island_id = ?, x = ?, z = ?, rot_y = ? WHERE id = ?;',
           [islandId, x, z, rotY, movingEntity.id],
           t('log.moveBuilding', { id: movingEntity.id }),
         )
-        audioRef.current?.playPlace()
-        notify(t('toast.movedBuilding'))
+        if (res?.ok) {
+          audioRef.current?.playPlace()
+          notify(t('toast.movedBuilding'))
+        }
       } else if (movingEntity.table === 'decorations') {
-        await commitUiMutation(
+        const res = await commitUiMutation(
           'UPDATE decorations SET island_id = ?, x = ?, z = ?, y_offset = ?, rot_y = ? WHERE id = ?;',
           [islandId, x, z, yOffset, rotY, movingEntity.id],
           t('log.moveDecoration', { id: movingEntity.id }),
         )
-        audioRef.current?.playPlace()
-        notify(t('toast.movedDecoration'))
+        if (res?.ok) {
+          audioRef.current?.playPlace()
+          notify(t('toast.movedDecoration'))
+        }
       }
       setActivePlaceItem(null)
       setIsMoving(false)
@@ -518,29 +606,35 @@ export function App() {
     }
 
     if (item.category === 'building') {
-      await commitUiMutation(
+      const res = await commitUiMutation(
         'INSERT INTO buildings (island_id, name, type, roof_color, occupied, x, z, rot_y, scale) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?);',
         [islandId, item.label, item.kind, color, x, z, rotY, scale],
         t('log.placeBuilding', { name: catalogName(item, lang) }),
       )
-      audioRef.current?.playPlace()
-      notify(t('toast.placed', { name: catalogName(item, lang) }))
+      if (res?.ok) {
+        audioRef.current?.playPlace()
+        notify(t('toast.placed', { name: catalogName(item, lang) }))
+      }
     } else if (item.category === 'decoration') {
-      await commitUiMutation(
+      const res = await commitUiMutation(
         'INSERT INTO decorations (island_id, kind, color, x, z, y_offset, rot_y, scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?);',
         [islandId, item.kind, color, x, z, yOffset, rotY, scale],
         t('log.placeDecoration', { name: catalogName(item, lang) }),
       )
-      audioRef.current?.playPlace()
-      notify(t('toast.placed', { name: catalogName(item, lang) }))
+      if (res?.ok) {
+        audioRef.current?.playPlace()
+        notify(t('toast.placed', { name: catalogName(item, lang) }))
+      }
     } else if (item.category === 'lantern') {
-      await commitUiMutation(
+      const res = await commitUiMutation(
         'INSERT INTO lanterns (building_id, island_id, brightness, active, color, x, z) VALUES (NULL, ?, 0.9, 1, ?, ?, ?);',
         [islandId, color, x, z],
         t('log.placeLantern', { color: colorLabel(color) }),
       )
-      audioRef.current?.playLantern()
-      notify(t('toast.lanternPlaced'))
+      if (res?.ok) {
+        audioRef.current?.playLantern()
+        notify(t('toast.lanternPlaced'))
+      }
     }
   }
 
@@ -601,14 +695,17 @@ export function App() {
     }
   }, [])
 
-  // Load scene & data whenever route changes
+  // Load scene & data whenever route changes (wait for initial session resolution so /build/:slug & /blitz know auth state)
   useEffect(() => {
-    if (!ready || !dbRef.current || !sceneRef.current) return
+    if (!ready || !sessionReady || !dbRef.current || !sceneRef.current) return
     const db = dbRef.current
     const scene = sceneRef.current
     let cancelled = false
 
     async function loadForRoute() {
+      if (route.kind !== 'duel') {
+        duelSeqRef.current++
+      }
       scene.cancelPlacement(false)
       scene.clearSqlViz()
       setSelection(null)
@@ -624,6 +721,12 @@ export function App() {
       if (blitzRef.current) {
         blitzRef.current.dispose()
         blitzRef.current = null
+        serverBlitzMatchIdRef.current = null
+        blitzRpcChainRef.current = Promise.resolve()
+        blitzRewardClaimingRef.current = false
+        blitzLastTourKeyRef.current = ''
+        blitzLastTickSecRef.current = ''
+        blitzLastPhaseRef.current = ''
         setBlitzState(null)
       }
 
@@ -645,7 +748,7 @@ export function App() {
         const [nodes, social] = await Promise.all([refreshSharedSkyData(), refreshSocialSkyData()])
         if (!cancelled) {
           scene.enterSharedSkyMode(nodes)
-          scene.syncSharedSkySocial(social.bridges, social.guilds, activeGuildFilter)
+          scene.syncSharedSkySocial(social.bridges, social.guilds, activeGuildFilterRef.current)
         }
         return
       }
@@ -662,10 +765,17 @@ export function App() {
         setRuneOpen(false)
         const roomCode = route.roomCode ? sanitizeRoomCode(route.roomCode) : generateRoomCode()
         const theme = BLITZ_THEMES[0]
-        const myName = session?.profile.display_name || session?.profile.username || 'Sky Architect'
+        const curSession = sessionRef.current
+        const myName = curSession?.profile.display_name || curSession?.profile.username || 'Sky Architect'
+        if (curSession?.userId) {
+          blitzSelfIdRef.current = curSession.userId
+        }
         const starter = createBlitzStarterSnapshot(`${myName}'s Keep`, theme.recommendedWeather)
         const opened = await db.openSnapshot(starter, [])
         if (cancelled) return
+        loadedOriginRef.current = 'blitz'
+        blitzRpcChainRef.current = Promise.resolve()
+        blitzRewardClaimingRef.current = false
         setPublishedWorld(null)
         setGuestLanterns([])
         scene.syncGuestLanterns([], false)
@@ -675,6 +785,17 @@ export function App() {
         setCanUndo(false)
         setCanRedo(false)
         scene.applySnapshot(opened.snapshot, { animate: false })
+
+        // Wire server-authoritative Blitz match in Supabase mode when signed in
+        serverBlitzMatchIdRef.current = null
+        if (repo.mode === 'supabase' && curSession) {
+          const match = route.roomCode
+            ? (await repo.joinServerBlitzMatch?.(roomCode).catch(() => null)) ??
+              (await repo.createServerBlitzMatch?.(roomCode, theme.id, 180).catch(() => null))
+            : await repo.createServerBlitzMatch?.(roomCode, theme.id, 180).catch(() => null)
+          if (cancelled) return
+          serverBlitzMatchIdRef.current = match?.id ?? null
+        }
 
         const supaClient = (repo.getRealtimeClient?.() as SupabaseClient | null) ?? null
         const ctrl = new SkyBlitzController({
@@ -690,6 +811,7 @@ export function App() {
         })
         blitzRef.current = ctrl
         const initial = ctrl.getState()
+        blitzLastPhaseRef.current = initial.phase
         setBlitzState(initial)
         scene.enterBlitzMode(initial.players, blitzSelfIdRef.current, initial.theme.recommendedWeather)
         return
@@ -697,6 +819,7 @@ export function App() {
 
       // Single-island modes: refresh Crown Sky Top 3 for distant horizon in /build
       const nodes = await refreshSharedSkyData()
+      if (cancelled) return
       const top3 = nodes.slice(0, 3)
 
       if (route.kind === 'visit_slug' || route.kind === 'visit_user' || route.kind === 'embed_slug') {
@@ -717,6 +840,7 @@ export function App() {
         setPublishedWorld({ ...world, trophies })
         const opened = await db.openSnapshot(world.snapshot, world.action_log)
         if (cancelled) return
+        loadedOriginRef.current = 'visitor'
         setSnapshot(opened.snapshot)
         setActionLog(opened.actionLog)
         setCanUndo(false)
@@ -740,9 +864,22 @@ export function App() {
 
       if (route.kind === 'build' && route.slug) {
         const w = await repo.getWorldBySlug(route.slug)
-        if (w && !cancelled) {
+        if (cancelled) return
+        if (w) {
+          const curSession = sessionRef.current
+          if (!curSession || w.owner_id !== curSession.userId) {
+            notify(
+              langRef.current === 'th'
+                ? 'เกาะนี้เป็นของผู้อื่น — เปิดในโหมดเยี่ยมชมแทน'
+                : 'Opening another player’s island in Visitor mode.',
+            )
+            navigateTo(`/visit/${w.slug}`)
+            return
+          }
           setPublishedWorld(w)
           const opened = await db.openSnapshot(w.snapshot, w.action_log)
+          if (cancelled) return
+          loadedOriginRef.current = 'builder'
           setSnapshot(opened.snapshot)
           setActionLog(opened.actionLog)
           setCanUndo(opened.canUndo)
@@ -759,11 +896,24 @@ export function App() {
         }
       }
 
+      // Preserve current builder world ONLY when the DB actually holds a builder world (never visitor/blitz snapshots)
+      const isModalOverlayRoute =
+        route.kind === 'explore' ||
+        route.kind === 'arena' ||
+        route.kind === 'shop' ||
+        route.kind === 'market' ||
+        route.kind === 'season' ||
+        route.kind === 'admin'
+      if (isModalOverlayRoute && snapshotRef.current && loadedOriginRef.current === 'builder') {
+        return
+      }
+
       const draft = repo.loadLocalDraft()
       const opened = draft
         ? await db.openSnapshot(draft.snapshot, draft.actionLog)
         : await db.openTemplate('starter_keep')
       if (cancelled) return
+      loadedOriginRef.current = 'builder'
       setPublishedWorld(null)
       setGuestLanterns([])
       scene.syncGuestLanterns([], false)
@@ -774,6 +924,60 @@ export function App() {
       setCanRedo(opened.canRedo)
       scene.applySnapshot(opened.snapshot, { animate: false })
       scene.resetCamera(0.8)
+
+      // Apply any shop equip queued while navigating into /build (after player's own builder draft is loaded)
+      if (route.kind === 'build' && pendingEquipRef.current) {
+        const queued = pendingEquipRef.current
+        pendingEquipRef.current = null
+        if (queued.category === 'decoration') {
+          const cat = findCatalogItem('decoration', queued.kind)
+          if (cat) {
+            setActivePlaceItem(cat)
+            setPlaceColor(cat.defaultColor)
+            setPlaceScale(cat.defaultScale)
+            setIsMoving(false)
+            scene.startPlacement(cat, { color: cat.defaultColor, scale: cat.defaultScale })
+            notify(tRef.current('toast.equipDecoration', { name: cosmeticName(queued, langRef.current) }))
+          }
+        } else if (queued.category === 'weather') {
+          const res = await db.uiMutation(
+            "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('weather', ?);",
+            [queued.kind],
+            tRef.current('log.weather', { name: queued.kind }),
+          )
+          if (!cancelled && res.ok) {
+            setSnapshot(res.snapshot)
+            setActionLog(res.actionLog)
+            setCanUndo(res.canUndo)
+            setCanRedo(res.canRedo)
+            setLastSqlTick(res.sqlText)
+            scene.applySnapshot(res.snapshot, { animate: true })
+            repo.saveLocalDraft(res.snapshot, res.actionLog)
+            notify(tRef.current('toast.weatherSet', { name: cosmeticName(queued, langRef.current) }))
+            void fireTriggerRef.current('on_weather_change', { weather: queued.kind as WeatherPreset }, { snapshotOverride: res.snapshot })
+          }
+        } else if (queued.category === 'biome') {
+          const res = await db.uiMutation(
+            "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('biome', ?);",
+            [queued.kind],
+            `Biome: ${queued.label}`,
+          )
+          if (!cancelled && res.ok) {
+            setSnapshot(res.snapshot)
+            setActionLog(res.actionLog)
+            setCanUndo(res.canUndo)
+            setCanRedo(res.canRedo)
+            setLastSqlTick(res.sqlText)
+            scene.applySnapshot(res.snapshot, { animate: true })
+            repo.saveLocalDraft(res.snapshot, res.actionLog)
+            notify(
+              langRef.current === 'th'
+                ? `เปลี่ยนภูมิประเทศเป็น ${cosmeticName(queued, langRef.current)} แล้ว`
+                : `Island biome set to ${cosmeticName(queued, langRef.current)}`,
+            )
+          }
+        }
+      }
     }
 
     loadForRoute().catch((err) => {
@@ -782,9 +986,11 @@ export function App() {
 
     return () => {
       cancelled = true
+      duelSeqRef.current++
     }
   }, [
     ready,
+    sessionReady,
     route,
     blitzRunNonce,
     repo,
@@ -806,62 +1012,138 @@ export function App() {
   useEffect(() => {
     if (!isBlitzMode || !blitzState) return
     sceneRef.current?.syncBlitzPlayers(blitzState.players, blitzSelfIdRef.current)
-    if (blitzState.phase === 'building' && blitzState.remainingSec <= 10 && blitzState.remainingSec > 0) {
-      audioRef.current?.playBlitzTick(blitzState.remainingSec <= 3)
-    }
-    if (blitzState.phase === 'touring') {
-      sceneRef.current?.cancelPlacement(false)
-      setWandOpen(false)
-      const target = blitzState.players[blitzState.tourIndex]
-      if (target) {
-        sceneRef.current?.focusBlitzPlayer(target.id, blitzSelfIdRef.current)
+
+    // Advance server-authoritative Blitz phase sequentially when host transitions into touring
+    if (blitzState.phase !== blitzLastPhaseRef.current) {
+      blitzLastPhaseRef.current = blitzState.phase
+      const isHost = blitzRef.current?.getSelfPlayer()?.isHost ?? false
+      const matchId = serverBlitzMatchIdRef.current
+      if (blitzState.phase === 'touring' && isHost && matchId) {
+        const run = () => repo.advanceServerBlitzPhase?.(matchId, 'touring').catch(() => {}) ?? Promise.resolve()
+        blitzRpcChainRef.current = blitzRpcChainRef.current.then(run, run)
       }
     }
-    if (blitzState.phase === 'results' && !blitzState.rewardClaimed && blitzRef.current) {
+
+    if (blitzState.phase === 'building' && blitzState.remainingSec <= 10 && blitzState.remainingSec > 0) {
+      const tickKey = `${blitzState.phase}:${blitzState.remainingSec}`
+      if (blitzLastTickSecRef.current !== tickKey) {
+        blitzLastTickSecRef.current = tickKey
+        audioRef.current?.playBlitzTick(blitzState.remainingSec <= 3)
+      }
+    }
+    if (blitzState.phase === 'touring') {
+      const tourKey = `${blitzState.phase}:${blitzState.tourIndex}`
+      if (blitzLastTourKeyRef.current !== tourKey) {
+        blitzLastTourKeyRef.current = tourKey
+        sceneRef.current?.cancelPlacement(false)
+        setWandOpen(false)
+        const target = blitzState.players[blitzState.tourIndex]
+        if (target) {
+          sceneRef.current?.focusBlitzPlayer(target.id, blitzSelfIdRef.current)
+        }
+      }
+    } else {
+      blitzLastTourKeyRef.current = ''
+    }
+    if (blitzState.phase === 'results' && !blitzState.rewardClaimed && !blitzRewardClaimingRef.current && blitzRef.current) {
+      blitzRewardClaimingRef.current = true
       audioRef.current?.playFanfare()
-      const ranked = blitzRef.current.getRankedPlayers()
+      const activeCtrl = blitzRef.current
+      const ranked = activeCtrl.getRankedPlayers()
       const myIdx = ranked.findIndex((p) => p.id === blitzSelfIdRef.current)
       const placement = myIdx >= 0 ? myIdx + 1 : ranked.length
-      blitzRef.current.markRewardClaimed(0)
-      repo
-        .awardBlitzReward(placement, ranked.length)
-        .then(async ({ stardustAwarded }) => {
-          blitzRef.current?.markRewardClaimed(stardustAwarded)
-          const fresh = await repo.getSession()
-          if (fresh) setSession(fresh)
-        })
-        .catch(() => {})
+      const isHost = activeCtrl.getSelfPlayer()?.isHost ?? false
+      const matchId = serverBlitzMatchIdRef.current
+      void (async () => {
+        if (matchId && isHost) {
+          // Wait for queued building -> touring phase transitions before finalizing on server
+          await blitzRpcChainRef.current
+          if (blitzRef.current !== activeCtrl) return
+          await repo.finalizeServerBlitzMatch?.(matchId).catch(() => {})
+        }
+        let awarded = 0
+        const maxAttempts = matchId && !isHost ? 4 : 1
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          if (blitzRef.current !== activeCtrl) return
+          try {
+            const res = await repo.awardBlitzReward(placement, ranked.length, matchId ?? undefined)
+            awarded = res.stardustAwarded
+            break
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (attempt + 1 < maxAttempts && /not finalized|in progress|touring|building/i.test(msg)) {
+              await new Promise((r) => setTimeout(r, 600))
+              continue
+            }
+            throw err
+          }
+        }
+        if (blitzRef.current !== activeCtrl) return
+        activeCtrl.markRewardClaimed(awarded)
+        const fresh = await repo.getSession()
+        if (fresh) setSession(fresh)
+      })().catch(() => {
+        blitzRewardClaimingRef.current = false
+      })
     }
   }, [isBlitzMode, blitzState, repo])
 
   // Refresh challenges & moderation reports whenever Arena or Admin modal opens
   useEffect(() => {
+    let cancelled = false
     if (arenaOpen || adminOpen) {
       refreshChallengesData().catch(() => {})
-      repo.listPublicWorlds('elo').then(setExploreWorlds).catch(() => {})
     }
     if (adminOpen) {
-      repo.listContentReports().then(setAdminReports).catch(() => {})
+      const loadWorlds = repo.listAllWorldsForAdmin ? repo.listAllWorldsForAdmin() : repo.listPublicWorlds('elo')
+      loadWorlds.then((ws) => {
+        if (!cancelled) setAdminWorlds(ws)
+      }).catch(() => {})
+      repo.listContentReports().then((reps) => {
+        if (!cancelled) setAdminReports(reps)
+      }).catch(() => {})
+    }
+    return () => {
+      cancelled = true
     }
   }, [arenaOpen, adminOpen, refreshChallengesData, repo])
 
   // Refresh Top-Up packages when Shop opens
   useEffect(() => {
     if (!shopOpen) return
-    repo.listTopUpPackages().then(setTopUpPackages).catch((err) => {
-      setTopUpPackages([])
-      notify(String(err), true)
-    })
-  }, [shopOpen, repo])
+    let cancelled = false
+    setTopUpLoading(true)
+    repo
+      .listTopUpPackages()
+      .then((pkgs) => {
+        if (!cancelled) setTopUpPackages(pkgs)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setTopUpPackages([])
+          notify(friendlyError(err, tRef.current), true)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTopUpLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [shopOpen, repo, notify])
 
   // Refresh Active Season & Progress on session load or when Season Pass modal opens
   useEffect(() => {
+    let cancelled = false
     repo
       .getActiveSeason()
       .then((res) => {
-        if (res) setSeasonData(res)
+        if (!cancelled && res) setSeasonData(res)
       })
       .catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [seasonOpen, session?.userId, repo])
 
   // Keep CSS layout aware of whether the right-side Build Drawer is expanded
@@ -881,7 +1163,16 @@ export function App() {
   // Refresh Creator Blueprints when Marketplace modal opens
   useEffect(() => {
     if (!marketOpen) return
-    repo.listBlueprints().then(setBlueprints).catch(() => {})
+    let cancelled = false
+    repo
+      .listBlueprints()
+      .then((bps) => {
+        if (!cancelled) setBlueprints(bps)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [marketOpen, repo])
 
   // Shift camera slightly when Rune drawer is open
@@ -892,14 +1183,22 @@ export function App() {
   // Fetch Explore Gallery whenever opened or sort changes (lightweight summary RPC when available)
   useEffect(() => {
     if (!exploreOpen) return
+    let cancelled = false
     setExploreLoading(true)
     const loader = repo.listPublicWorldSummaries
       ? repo.listPublicWorldSummaries(exploreSort, 48)
       : repo.listPublicWorlds(exploreSort)
     loader
-      .then(setExploreWorlds)
+      .then((ws) => {
+        if (!cancelled) setExploreWorlds(ws)
+      })
       .catch(() => {})
-      .finally(() => setExploreLoading(false))
+      .finally(() => {
+        if (!cancelled) setExploreLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [exploreOpen, exploreSort, repo])
 
   // Time-Lapse Playback loop
@@ -909,16 +1208,20 @@ export function App() {
       setTimeLapsePlaying(false)
       return
     }
+    let cancelled = false
     const delayMs = Math.max(180, Math.round(950 / timeLapseSpeed))
     const timer = setTimeout(async () => {
       const nextStep = Math.min(actionLog.length, timeLapseStep + 1)
       const res = await dbRef.current?.replay(nextStep)
-      if (res?.ok) {
+      if (!cancelled && res?.ok) {
         sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
         setTimeLapseStep(nextStep)
       }
     }, delayMs)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [timeLapseOpen, timeLapsePlaying, timeLapseStep, timeLapseSpeed, actionLog.length])
 
   const startTimeLapse = async () => {
@@ -984,23 +1287,35 @@ export function App() {
   }
 
   const handleEquipShopItem = (item: CosmeticItem) => {
-    if (isSkyMode || isDuelMode || isHomeHero || isVisitorMode) {
+    // Queue equip whenever not directly in /build (including /shop, /visit, /sky, /duel, /blitz, /)
+    // so /build loads the player's own draft first before applying the decoration, weather, or biome.
+    const leavingOtherMode = route.kind !== 'build'
+    if (leavingOtherMode) {
+      if (item.category === 'roof') {
+        notify(t('toast.equipRoof', { name: cosmeticName(item, lang) }))
+      } else {
+        pendingEquipRef.current = item
+      }
       navigateTo('/build')
+      return
     }
     if (item.category === 'weather') {
-      handleWeatherChange(item.kind as WeatherPreset)
+      void handleWeatherChange(item.kind as WeatherPreset)
       notify(t('toast.weatherSet', { name: cosmeticName(item, lang) }))
     } else if (item.category === 'biome') {
       void commitUiMutation(
         "INSERT OR REPLACE INTO world_meta (key, value) VALUES ('biome', ?);",
         [item.kind],
         `Biome: ${item.label}`,
-      )
-      notify(lang === 'th' ? `เปลี่ยนภูมิประเทศเป็น ${cosmeticName(item, lang)} แล้ว` : `Island biome set to ${cosmeticName(item, lang)}`)
+      ).then((res) => {
+        if (res?.ok) {
+          notify(lang === 'th' ? `เปลี่ยนภูมิประเทศเป็น ${cosmeticName(item, lang)} แล้ว` : `Island biome set to ${cosmeticName(item, lang)}`)
+        }
+      })
     } else if (item.category === 'decoration') {
       const cat = findCatalogItem('decoration', item.kind)
       if (cat) {
-        setTimeout(() => handleSelectCatalogItem(cat), 120)
+        handleSelectCatalogItem(cat)
         notify(t('toast.equipDecoration', { name: cosmeticName(item, lang) }))
       }
     } else if (item.category === 'roof') {
@@ -1043,10 +1358,10 @@ export function App() {
     }
   }
 
-  const handleExecuteMagicSpell = async (spell: MagicSpellResult) => {
+  const handleExecuteMagicSpell = async (spell: MagicSpellResult): Promise<boolean> => {
     const db = dbRef.current
     const scene = sceneRef.current
-    if (!db || !scene || !spell.ok || !spell.sql) return
+    if (!db || !scene || !spell.ok || !spell.sql) return false
     const res = await db.runSql(spell.sql, undefined, {
       source: 'wand',
       summary: spell.summary,
@@ -1054,7 +1369,7 @@ export function App() {
     })
     if (!res.ok) {
       notify(res.run.error ? friendlyError(res.run.error, t) : t('toast.spellFailed'), true)
-      return
+      return false
     }
     setSnapshot(res.snapshot)
     setActionLog(res.actionLog)
@@ -1069,6 +1384,7 @@ export function App() {
       repo.saveLocalDraft(res.snapshot, res.actionLog)
     }
     notify(t('toast.spellCast', { text: spell.explanation, n: spell.statementsCount }))
+    return true
   }
 
   const handleRunSql = async (sql: string) => {
@@ -1128,20 +1444,23 @@ export function App() {
     setCanRedo(res.canRedo)
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
     if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
-    else repo.saveLocalDraft(res.snapshot, res.actionLog)
+    else if (!isVisitorMode) repo.saveLocalDraft(res.snapshot, res.actionLog)
     if (res.undone) notify(t('toast.undone', { what: res.undone }))
   }
 
   const handleRedo = async () => {
-    const res = await dbRef.current?.redo()
-    if (!res?.ok) return
+    const res = await dbRef.current?.redo(unlockedItems)
+    if (!res?.ok) {
+      if (res?.error) notify(friendlyError(res.error, t), true)
+      return
+    }
     setSnapshot(res.snapshot)
     setActionLog(res.actionLog)
     setCanUndo(res.canUndo)
     setCanRedo(res.canRedo)
     sceneRef.current?.applySnapshot(res.snapshot, { animate: true })
     if (blitzRef.current) blitzRef.current.updateSelfSnapshot(res.snapshot, true)
-    else repo.saveLocalDraft(res.snapshot, res.actionLog)
+    else if (!isVisitorMode) repo.saveLocalDraft(res.snapshot, res.actionLog)
     if (res.redone) notify(t('toast.redone', { what: res.redone }))
   }
 
@@ -1173,24 +1492,54 @@ export function App() {
     a.href = url
     a.download = `${sanitizeSlug(snapshot.meta.title) || 'castle'}.sql`
     a.click()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
     notify(t('toast.exportSql'))
   }
 
   const handleExportDb = async () => {
-    const bytes = await dbRef.current?.exportBytes()
-    if (!bytes || !snapshot) return
-    const copy = new Uint8Array(bytes.byteLength)
-    copy.set(bytes)
-    const blob = new Blob([copy], { type: 'application/vnd.sqlite3' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${sanitizeSlug(snapshot.meta.title) || 'castle'}.db`
-    a.click()
-    URL.revokeObjectURL(url)
-    notify(t('toast.exportDb'))
+    try {
+      const bytes = await dbRef.current?.exportBytes()
+      if (!bytes || !snapshot) return
+      const copy = new Uint8Array(bytes.byteLength)
+      copy.set(bytes)
+      const blob = new Blob([copy], { type: 'application/vnd.sqlite3' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${sanitizeSlug(snapshot.meta.title) || 'castle'}.db`
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      notify(t('toast.exportDb'))
+    } catch (err) {
+      notify(friendlyError(err, t), true)
+    }
   }
+
+  const handleCapturePostcard = useCallback((aspect: '9:16' | '16:9') => {
+    const snap = snapshotRef.current
+    const pub = publishedWorldRef.current
+    const sess = sessionRef.current
+    const curStats = snap ? computeWorldStats(snap) : { maxAltitude: 1200 }
+    if (!sceneRef.current) return ''
+    return sceneRef.current.capturePostcard({
+      aspect,
+      title: snap?.meta.title ?? 'Castle Above Clouds',
+      author: pub?.owner_username ?? sess?.profile.username ?? 'sky_architect',
+      weather: snap?.meta.weather ?? 'moonlit',
+      altitude: curStats.maxAltitude,
+      shareUrl: pub ? `${window.location.origin}/visit/${pub.slug}` : undefined,
+    })
+  }, [])
+
+  const handleRecordReel = useCallback((onProgress: (ratio: number) => void) => {
+    if (!sceneRef.current) return Promise.reject(new Error('Scene is not ready'))
+    return sceneRef.current.recordAutoReel(8, onProgress)
+  }, [])
+
+  const handleLoadWalletHistory = useCallback(async () => {
+    const [orders, ledger] = await Promise.all([repo.listTopUpOrders(), repo.listWalletLedger(50)])
+    return { orders, ledger }
+  }, [repo])
 
   const shellMode: ShellMode = isHomeHero
     ? 'home'
@@ -1205,6 +1554,7 @@ export function App() {
             : 'build'
 
   const handleNavigate = (target: NavTarget) => {
+    if (isEmbedMode) return
     if (target === 'arena') {
       setArenaOpen(true)
       return
@@ -1260,6 +1610,36 @@ export function App() {
       ) : null}
     </>
   )
+
+  // Clickjacking defense-in-depth: never render the interactive authenticated app inside an iframe
+  if (isFramed && !isEmbedMode) {
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          padding: '2rem',
+          background: '#090d19',
+          color: '#f5f2ea',
+        }}
+      >
+        <div className="panel stack" style={{ maxWidth: '24rem', padding: '1.5rem' }}>
+          <h1 className="card__title" style={{ margin: 0 }}>
+            Castle Above Clouds
+          </h1>
+          <p className="card__text" style={{ margin: 0 }}>
+            {lang === 'th'
+              ? 'หน้านี้ไม่อนุญาตให้เปิดในกรอบ iframe เพื่อความปลอดภัยของบัญชีคุณ'
+              : 'This page cannot be embedded in an iframe to protect your account.'}
+          </p>
+          <a href={window.location.href} target="_blank" rel="noopener noreferrer" className="btn btn--primary">
+            {lang === 'th' ? 'เปิดในแท็บใหม่' : 'Open in new tab'}
+          </a>
+        </div>
+      </main>
+    )
+  }
 
   return (
     <>
@@ -1377,7 +1757,13 @@ export function App() {
             }
           }}
           onStartMatch={() => {
+            blitzRewardClaimingRef.current = false
             blitzRef.current?.startMatch()
+            const matchId = serverBlitzMatchIdRef.current
+            if (matchId) {
+              const run = () => repo.advanceServerBlitzPhase?.(matchId, 'building').catch(() => {}) ?? Promise.resolve()
+              blitzRpcChainRef.current = blitzRpcChainRef.current.then(run, run)
+            }
             audioRef.current?.playFanfare()
             notify(t('toast.blitzStart', { theme: blitzThemeTitle(blitzState.theme, lang) }))
           }}
@@ -1386,6 +1772,10 @@ export function App() {
           onCastVote={(targetId, stars) => {
             const ok = blitzRef.current?.castVote(targetId, stars)
             if (ok) {
+              const target = blitzState.players.find((p) => p.id === targetId)
+              if (serverBlitzMatchIdRef.current && target && !target.isBot) {
+                void repo.submitServerBlitzVote?.(serverBlitzMatchIdRef.current, targetId, stars).catch(() => {})
+              }
               audioRef.current?.playLantern()
               notify(t('toast.voted', { n: stars }))
             }
@@ -1396,20 +1786,24 @@ export function App() {
           }}
           onSaveCastle={async () => {
             if (!snapshot) return
-            repo.saveLocalDraft(snapshot, actionLog)
-            if (session) {
-              const thumb = sceneRef.current?.captureThumbnail() ?? null
-              const autoSlug = sanitizeSlug(`blitz-${blitzState.roomCode}-${Date.now().toString(36)}`)
-              await repo.saveWorld({
-                slug: autoSlug,
-                title: `${blitzState.theme.title} (${blitzState.roomCode})`,
-                snapshot,
-                actionLog,
-                thumbnailDataUrl: thumb,
-                isPublic: true,
-              })
+            try {
+              repo.saveLocalDraft(snapshot, actionLog)
+              if (session) {
+                const thumb = sceneRef.current?.captureThumbnail() ?? null
+                const autoSlug = sanitizeSlug(`blitz-${blitzState.roomCode}-${Date.now().toString(36)}`)
+                await repo.saveWorld({
+                  slug: autoSlug,
+                  title: `${blitzState.theme.title} (${blitzState.roomCode})`.slice(0, 60),
+                  snapshot,
+                  actionLog,
+                  thumbnailDataUrl: thumb,
+                  isPublic: true,
+                })
+              }
+              notify(t('toast.blitzSaved'))
+            } catch (err) {
+              notify(friendlyError(err, t), true)
             }
-            notify(t('toast.blitzSaved'))
           }}
           onPlayAgain={() => setBlitzRunNonce((n) => n + 1)}
           onLeaveBlitz={() => navigateTo('/build')}
@@ -1431,27 +1825,35 @@ export function App() {
           }}
           onVote={async (winnerSide) => {
             if (!duelMatchup) return
+            const voteSeq = duelSeqRef.current
             setDuelVoting(true)
             try {
               const win = winnerSide === 'A' ? duelMatchup.entryA : duelMatchup.entryB
               const lose = winnerSide === 'A' ? duelMatchup.entryB : duelMatchup.entryA
               const res = await repo.castDuelVote(duelMatchup.challenge.id, win.id, lose.id)
+              if (duelSeqRef.current !== voteSeq || routeRef.current.kind !== 'duel') return
               setDuelResult(res)
-              sceneRef.current?.updateDuelLabels(
-                `${duelMatchup.entryA.world.title} (@${duelMatchup.entryA.world.owner_username})`,
-                `${duelMatchup.entryB.world.title} (@${duelMatchup.entryB.world.owner_username})`,
-              )
+              const labelA =
+                winnerSide === 'A'
+                  ? `${res.winnerTitle} (@${res.winnerUsername})`
+                  : `${res.loserTitle} (@${res.loserUsername})`
+              const labelB =
+                winnerSide === 'A'
+                  ? `${res.loserTitle} (@${res.loserUsername})`
+                  : `${res.winnerTitle} (@${res.winnerUsername})`
+              sceneRef.current?.updateDuelLabels(labelA, labelB)
               sceneRef.current?.focusDuelSide('both', 1.2)
               setDuelSide('both')
               const fresh = await repo.getSession()
               if (fresh) setSession(fresh)
             } catch (err) {
+              if (duelSeqRef.current !== voteSeq || routeRef.current.kind !== 'duel') return
               const key = friendlyErrorKey(err)
               notify(friendlyError(err, t), key !== 'err.alreadyJudged')
               // The server allows one vote per pair per day: move on instead of a dead end
               if (key === 'err.alreadyJudged') void loadNextDuel()
             } finally {
-              setDuelVoting(false)
+              if (duelSeqRef.current === voteSeq) setDuelVoting(false)
             }
           }}
           onNext={() => loadNextDuel()}
@@ -1513,13 +1915,15 @@ export function App() {
         unlockedItems={unlockedItems}
         onClose={() => setTriggersOpen(false)}
         onCreateTrigger={async (input) => {
-          await commitUiMutation(
+          const res = await commitUiMutation(
             'INSERT INTO world_triggers (name, event_type, condition_json, sql_action, enabled, cooldown_sec) VALUES (?, ?, ?, ?, 1, ?);',
             [input.name, input.event_type, input.condition_json, input.sql_action, input.cooldown_sec],
             t('log.addRule', { name: input.name }),
           )
-          audioRef.current?.playTriggerFire()
-          notify(t('toast.ruleAdded', { name: input.name }))
+          if (res?.ok) {
+            audioRef.current?.playTriggerFire()
+            notify(t('toast.ruleAdded', { name: input.name }))
+          }
         }}
         onToggleTrigger={async (id, enabled) => {
           await commitUiMutation(
@@ -1529,12 +1933,14 @@ export function App() {
           )
         }}
         onDeleteTrigger={async (id) => {
-          await commitUiMutation('DELETE FROM world_triggers WHERE id = ?;', [id], t('log.ruleDelete', { id }))
-          audioRef.current?.playDelete()
-          notify(t('toast.ruleRemoved'))
+          const res = await commitUiMutation('DELETE FROM world_triggers WHERE id = ?;', [id], t('log.ruleDelete', { id }))
+          if (res?.ok) {
+            audioRef.current?.playDelete()
+            notify(t('toast.ruleRemoved'))
+          }
         }}
         onTestFireTrigger={async (tr) => {
-          await fireLivingTriggers(tr.event_type, {}, { singleTrigger: tr, ignoreCooldown: true })
+          await fireLivingTriggers(tr.event_type, {}, { singleTrigger: tr, ignoreCooldown: true, ignoreCondition: true })
         }}
       />
 
@@ -1686,23 +2092,31 @@ export function App() {
             }
           }}
           onDeleteEntity={async (sel) => {
-            await commitUiMutation(
+            const res = await commitUiMutation(
               `DELETE FROM ${sel.table} WHERE id = ?;`,
               [sel.id],
               t('log.delete', { what: t(`log.what.${sel.table}` as TKey), id: sel.id }),
             )
-            audioRef.current?.playDelete()
-            setSelection(null)
-            sceneRef.current?.setSelection(null)
+            if (res?.ok) {
+              audioRef.current?.playDelete()
+              setSelection(null)
+              sceneRef.current?.setSelection(null)
+            }
           }}
           onDeleteGuestLantern={async (lanternId) => {
             if (!publishedWorld) return
-            await repo.deleteGuestLantern(publishedWorld.id, lanternId)
-            const next = guestLanterns.filter((g) => g.id !== lanternId)
-            setGuestLanterns(next)
-            setSelectedGuestLantern(null)
-            sceneRef.current?.syncGuestLanterns(next, false)
-            notify(t('toast.guestRemoved'))
+            try {
+              await repo.deleteGuestLantern(publishedWorld.id, lanternId)
+              setGuestLanterns((prev) => {
+                const next = prev.filter((g) => g.id !== lanternId)
+                sceneRef.current?.syncGuestLanterns(next, false)
+                return next
+              })
+              setSelectedGuestLantern(null)
+              notify(t('toast.guestRemoved'))
+            } catch (err) {
+              notify(friendlyError(err, t), true)
+            }
           }}
           onAddBuildingPin={(buildingId, label, url) => {
             void commitUiMutation(
@@ -1750,19 +2164,21 @@ export function App() {
               [name, 1190 + (idx % 5) * 12, 'Outpost', 4.6, 100 + idx * 71],
               t('log.addIsland', { name }),
             )
-            if (res?.lastInsertId) sceneRef.current?.focusEntity('islands', res.lastInsertId)
-            notify(t('toast.islandAdded'))
+            if (res?.ok) {
+              if (res.lastInsertId) sceneRef.current?.focusEntity('islands', res.lastInsertId)
+              notify(t('toast.islandAdded'))
+            }
           }}
           onConnectRoute={async () => {
             if (!snapshot || snapshot.islands.length < 2) return
             const first = snapshot.islands[0].id
             const last = snapshot.islands[snapshot.islands.length - 1].id
-            await commitUiMutation(
+            const res = await commitUiMutation(
               'INSERT INTO routes (from_island_id, to_island_id, route_type) VALUES (?, ?, ?);',
               [first, last, 'lantern path'],
               t('log.route', { a: first, b: last }),
             )
-            notify(t('toast.routeAdded'))
+            if (res?.ok) notify(t('toast.routeAdded'))
           }}
         />
       )}
@@ -1817,14 +2233,17 @@ export function App() {
           onSignOut={async () => {
             await repo.signOut()
             setSession(null)
+            if (!isVisitorMode) setPublishedWorld(null)
             notify(t('toast.signedOut'))
           }}
           onPublish={async ({ title, slug, isPublic, giftMeta }) => {
             if (!snapshot) throw new Error(t('err.noWorld'))
             const thumb = sceneRef.current?.captureThumbnail() ?? null
+            const ownedWorldId =
+              publishedWorld && session && publishedWorld.owner_id === session.userId ? publishedWorld.id : undefined
             const saved = await repo
               .saveWorld({
-                worldId: publishedWorld?.id,
+                worldId: ownedWorldId,
                 slug,
                 title,
                 snapshot: { ...snapshot, meta: { ...snapshot.meta, title } },
@@ -1943,17 +2362,8 @@ export function App() {
         <CaptureModal
           title={snapshot?.meta.title ?? 'Castle Above Clouds'}
           onClose={() => setCaptureModalOpen(false)}
-          onCapturePostcard={(aspect) =>
-            sceneRef.current!.capturePostcard({
-              aspect,
-              title: snapshot?.meta.title ?? 'Castle Above Clouds',
-              author: publishedWorld?.owner_username ?? session?.profile.username ?? 'sky_architect',
-              weather: snapshot?.meta.weather ?? 'moonlit',
-              altitude: stats.maxAltitude,
-              shareUrl: publishedWorld ? `${window.location.origin}/visit/${publishedWorld.slug}` : undefined,
-            })
-          }
-          onRecordReel={(onProgress) => sceneRef.current!.recordAutoReel(8, onProgress)}
+          onCapturePostcard={handleCapturePostcard}
+          onRecordReel={handleRecordReel}
         />
       )}
 
@@ -1978,33 +2388,44 @@ export function App() {
           challenges={challenges}
           activeChallenge={activeChallenge}
           entries={challengeEntries}
-          currentSnapshot={snapshot}
-          publishedWorld={publishedWorld}
+          currentSnapshot={canSubmitOrSellWorld ? snapshot : null}
+          publishedWorld={canSubmitOrSellWorld ? publishedWorld : null}
           session={session}
+          repoMode={repo.mode}
           onClose={() => {
             setArenaOpen(false)
             if (route.kind === 'arena') navigateTo('/build')
           }}
           onSubmitCurrentWorld={async (challengeId) => {
-            if (!snapshot || !session) throw new Error(t('err.signInFirst'))
-            let world = publishedWorld
-            if (!world || world.owner_id !== session.userId) {
-              const thumb = sceneRef.current?.captureThumbnail() ?? null
-              const autoSlug = sanitizeSlug(`${snapshot.meta.title}-${session.profile.username}`) || `sky-${Date.now().toString(36)}`
-              world = await repo
-                .saveWorld({
-                  slug: autoSlug,
-                  title: snapshot.meta.title,
-                  snapshot,
-                  actionLog,
-                  thumbnailDataUrl: thumb,
-                  isPublic: true,
-                })
-                .catch((err) => {
-                  throw new Error(friendlyError(err, t))
-                })
-              setPublishedWorld(world)
+            if (!session) throw new Error(t('err.signInFirst'))
+            if (!canSubmitOrSellWorld || !snapshot) {
+              throw new Error(
+                lang === 'th'
+                  ? 'กรุณากลับไปที่เกาะของคุณในโหมดสร้าง (/build) ก่อนส่งเข้าประกวด'
+                  : 'Please return to your own island in Build mode before entering the contest.',
+              )
             }
+            // Always persist the latest edited snapshot from Builder before submitting
+            const thumb = sceneRef.current?.captureThumbnail() ?? null
+            const ownedWorld = publishedWorld && publishedWorld.owner_id === session.userId ? publishedWorld : null
+            const targetSlug =
+              ownedWorld?.slug ||
+              sanitizeSlug(`${snapshot.meta.title}-${session.profile.username}`) ||
+              `sky-${Date.now().toString(36)}`
+            const world = await repo
+              .saveWorld({
+                worldId: ownedWorld?.id,
+                slug: targetSlug,
+                title: snapshot.meta.title,
+                snapshot,
+                actionLog,
+                thumbnailDataUrl: thumb,
+                isPublic: true,
+              })
+              .catch((err) => {
+                throw new Error(friendlyError(err, t))
+              })
+            setPublishedWorld(world)
             const { stardustAwarded } = await repo.submitChallengeEntry(challengeId, world.id).catch((err) => {
               throw new Error(friendlyError(err, t))
             })
@@ -2034,8 +2455,10 @@ export function App() {
           repoMode={repo.mode}
           initialTab={shopInitialTab}
           topUpPackages={topUpPackages}
+          topUpLoading={topUpLoading}
           onClose={() => {
             setShopOpen(false)
+            setShopInitialTab('cosmetics')
             if (route.kind === 'shop') navigateTo('/build')
           }}
           onUnlock={async (itemKey) => {
@@ -2071,10 +2494,7 @@ export function App() {
             audioRef.current?.playFanfare()
             notify(t('toast.unlocked'))
           }}
-          onLoadWalletHistory={async () => {
-            const [orders, ledger] = await Promise.all([repo.listTopUpOrders(), repo.listWalletLedger(50)])
-            return { orders, ledger }
-          }}
+          onLoadWalletHistory={handleLoadWalletHistory}
           onRedeemPromoCode={async (code) => {
             const res = await repo.redeemPromoCode(code).catch((err) => {
               throw new Error(friendlyError(err, t))
@@ -2094,7 +2514,7 @@ export function App() {
           repoMode={repo.mode}
           session={session}
           challenges={challenges}
-          worlds={exploreWorlds}
+          worlds={adminWorlds}
           reports={adminReports}
           onClose={() => {
             setAdminOpen(false)
@@ -2129,7 +2549,8 @@ export function App() {
           }}
           onToggleWorldPublic={async (wid, nextPub) => {
             await repo.toggleWorldVisibility(wid, nextPub)
-            setExploreWorlds(await repo.listPublicWorlds('elo'))
+            const refreshed = repo.listAllWorldsForAdmin ? await repo.listAllWorldsForAdmin() : await repo.listPublicWorlds('elo')
+            setAdminWorlds(refreshed)
             notify(nextPub ? t('toast.worldPublic') : t('toast.worldHidden'))
           }}
           onResolveReport={async (reportId, status) => {
@@ -2171,8 +2592,10 @@ export function App() {
               notify(lang === 'th' ? `รับรางวัล Season Lv.${level} แล้ว` : `Claimed Season Lv.${level} reward`)
             }}
             onOpenTopUp={() => {
+              setSeasonOpen(false)
               setShopInitialTab('topup')
               setShopOpen(true)
+              if (route.kind === 'season') navigateTo('/shop')
             }}
             onOpenAuth={() => setAuthModalOpen(true)}
           />
@@ -2182,8 +2605,9 @@ export function App() {
           <MarketplaceModal
             session={session}
             blueprints={blueprints}
-            currentSnapshot={snapshot}
-            currentWorldId={publishedWorld?.id ?? null}
+            currentSnapshot={canSubmitOrSellWorld ? snapshot : null}
+            currentWorldId={canSubmitOrSellWorld ? (publishedWorld?.id ?? null) : null}
+            canSell={!isVisitorMode && canSubmitOrSellWorld}
             onClose={() => {
               setMarketOpen(false)
               if (route.kind === 'market') navigateTo('/build')
@@ -2196,8 +2620,8 @@ export function App() {
               audioRef.current?.playFanfare()
               notify(lang === 'th' ? 'ลงขายแบบแปลนเกาะสำเร็จ!' : 'Blueprint listed in marketplace!')
             }}
-            onPurchaseBlueprint={async (blueprintId) => {
-              const res = await repo.purchaseBlueprint(blueprintId).catch((err) => {
+            onPurchaseBlueprint={async (blueprintId, expectedPriceGems) => {
+              const res = await repo.purchaseBlueprint(blueprintId, expectedPriceGems).catch((err) => {
                 throw new Error(friendlyError(err, t))
               })
               setBlueprints((items) => items.map((item) => item.id === blueprintId ? res.blueprint : item))
@@ -2219,6 +2643,7 @@ export function App() {
                 },
               }
               const opened = await db.openSnapshot(withCredit, [])
+              loadedOriginRef.current = 'builder'
               setSnapshot(opened.snapshot)
               setActionLog(opened.actionLog)
               setCanUndo(false)
@@ -2235,8 +2660,10 @@ export function App() {
               )
             }}
             onOpenTopUp={() => {
+              setMarketOpen(false)
               setShopInitialTab('topup')
               setShopOpen(true)
+              if (route.kind === 'market') navigateTo('/shop')
             }}
             onOpenAuth={() => setAuthModalOpen(true)}
           />

@@ -1,5 +1,5 @@
 import { CircleAlert, Lightbulb, Play, ScrollText, TriangleAlert, WandSparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { QUICK_SPELL_CHIPS, castMagicWand, isGeminiWandConfigured } from '../domain/magicWand'
 import { spellChipText } from '../i18n/content'
 import { usePrefs } from '../i18n/prefs'
@@ -12,7 +12,7 @@ interface MagicWandBarProps {
   unlockedItems: readonly string[]
   getAccessToken?: () => Promise<string | null>
   onClose: () => void
-  onExecuteSpell: (spell: MagicSpellResult) => Promise<void>
+  onExecuteSpell: (spell: MagicSpellResult) => Promise<boolean>
   onOpenInRuneSql: (sql: string) => void
 }
 
@@ -30,32 +30,49 @@ export function MagicWandBar({
   const [casting, setCasting] = useState(false)
   const [applying, setApplying] = useState(false)
   const [preview, setPreview] = useState<MagicSpellResult | null>(null)
+  const reqSeqRef = useRef(0)
 
   if (!open) return null
 
   const geminiReady = isGeminiWandConfigured()
 
   const handleCompile = async (textOverride?: string) => {
-    if (!snapshot) return
+    if (!snapshot || casting || applying) return
     const q = (textOverride ?? prompt).trim()
     if (!q) return
     if (textOverride) setPrompt(textOverride)
+    const seq = ++reqSeqRef.current
     setCasting(true)
     try {
       const accessToken = getAccessToken ? await getAccessToken().catch(() => null) : null
-      setPreview(await castMagicWand(q, snapshot, unlockedItems, { accessToken }))
+      const result = await castMagicWand(q, snapshot, unlockedItems, { accessToken })
+      if (seq === reqSeqRef.current) setPreview(result)
+    } catch (err) {
+      if (seq === reqSeqRef.current) {
+        setPreview({
+          ok: false,
+          sql: '',
+          explanation: '',
+          summary: '',
+          tier: 'local',
+          statementsCount: 0,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
     } finally {
-      setCasting(false)
+      if (seq === reqSeqRef.current) setCasting(false)
     }
   }
 
   const handleApply = async () => {
-    if (!preview?.ok || !preview.sql) return
+    if (!preview?.ok || !preview.sql || applying || casting) return
     setApplying(true)
     try {
-      await onExecuteSpell(preview)
-      setPreview(null)
-      setPrompt('')
+      const ok = await onExecuteSpell(preview)
+      if (ok) {
+        setPreview(null)
+        setPrompt('')
+      }
     } finally {
       setApplying(false)
     }
@@ -112,7 +129,14 @@ export function MagicWandBar({
           {QUICK_SPELL_CHIPS.map((chip) => {
             const text = spellChipText(chip, lang)
             return (
-              <button key={chip.id} type="button" className="btn btn--sm" title={text.prompt} onClick={() => void handleCompile(text.prompt)}>
+              <button
+                key={chip.id}
+                type="button"
+                className="btn btn--sm"
+                title={text.prompt}
+                disabled={casting || applying}
+                onClick={() => void handleCompile(text.prompt)}
+              >
                 {text.label}
               </button>
             )

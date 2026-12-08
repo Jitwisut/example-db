@@ -200,14 +200,17 @@ export function buildIslandEntity(
   animate: boolean,
   biome: IslandBiome = 'meadow',
 ): IslandEntity {
-  const r = Math.max(2.0, Math.min(12.0, Number(row.radius) || 5.2))
+  const rawR = Number(row.radius)
+  const r = Math.max(2.0, Math.min(12.0, Number.isFinite(rawR) && rawR > 0 ? rawR : 5.2))
   const depth = Math.max(4.4, r * 1.25)
-  const seed = Number(row.seed) || 100 + row.id * 37
+  const rawSeed = Number(row.seed)
+  const seed = Number.isFinite(rawSeed) ? Math.floor(rawSeed) : 100 + row.id * 37
   const rnd = mulberry32(seed)
 
   const g = new THREE.Group()
-  const baseY = Math.max(-10, Math.min(20, altY(Number(row.altitude) || 1200)))
-  g.position.set(pos.x, baseY, pos.z)
+  const rawAlt = Number(row.altitude)
+  const baseY = Math.max(-10, Math.min(20, altY(Number.isFinite(rawAlt) ? rawAlt : 1200)))
+  g.position.set(Number.isFinite(pos.x) ? pos.x : 0, baseY, Number.isFinite(pos.z) ? pos.z : 0)
 
   const tint = BIOME_TINTS[biome] ?? null
   let rockMat: THREE.Material = mats.rock

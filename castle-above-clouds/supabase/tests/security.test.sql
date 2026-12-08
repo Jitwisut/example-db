@@ -26,7 +26,7 @@ end $$;
 
 create or replace function public._logout() returns void language plpgsql as $$
 begin
-  perform set_config('role', 'postgres', true);
+  reset role;
   perform set_config('request.jwt.claim.sub', '', true);
 end $$;
 
@@ -101,7 +101,7 @@ do $$ begin
   perform _logout();
   perform _check('SEC-02 privileged columns ignored on profile creation',
     coalesce((select not is_admin and stardust = 120 and unlocked_items = '{}'
-       from public.profiles where id = '00000000-0000-0000-0000-00000000000f'), true));
+       from public.profiles where id = '00000000-0000-0000-0000-00000000000f'), false));
 exception when others then
   perform _logout();
   perform _check('SEC-02 privileged columns ignored on profile creation', false, 'error: ' || sqlerrm);
@@ -123,7 +123,7 @@ do $$ begin
     (select elo_rating = 1200 and crown_rank is null and visit_count = 0
        from public.worlds where id = '10000000-0000-0000-0000-00000000000a')
     and coalesce((select elo_rating = 1200 and crown_rank is null and visit_count = 0
-       from public.worlds where slug = 'world-a-two'), true));
+       from public.worlds where slug = 'world-a-two'), false));
 exception when others then
   perform _logout();
   perform _check('SEC-03 world Elo / crown / visits not editable by owner', false, 'error: ' || sqlerrm);
@@ -239,7 +239,7 @@ do $$ begin
   exception when others then null; end;
   perform _logout();
   perform _check('SEC-09b a new bridge request always starts pending',
-    coalesce((select status = 'pending' from public.sky_bridges where id = '40000000-0000-0000-0000-000000000002'), true));
+    coalesce((select status = 'pending' from public.sky_bridges where id = '40000000-0000-0000-0000-000000000002'), false));
 exception when others then
   perform _logout();
   perform _check('SEC-09b a new bridge request always starts pending', false, 'error: ' || sqlerrm);
@@ -715,10 +715,11 @@ exception when others then
   perform _check('OK-12 atomic create_sky_guild creates guild and leader row', false, 'error: ' || sqlerrm);
 end $$;
 
--- SEC-23 CAC-029: consume_magic_wand_quota blocks anon, enforces per-minute rate cap, returns authoritative unlocks
+-- SEC-23 CAC-029: reserve_magic_wand_attempt blocks anon, enforces per-minute rate cap, returns authoritative unlocks; legacy consume_magic_wand_quota revoked
 do $$
 declare
   anon_blocked boolean := true;
+  legacy_blocked boolean := true;
   r jsonb;
   i int;
   sixth jsonb;
@@ -726,24 +727,29 @@ declare
 begin
   perform _login(null);
   begin
-    perform public.consume_magic_wand_quota();
+    perform public.reserve_magic_wand_attempt();
     anon_blocked := false;
   exception when others then null; end;
 
   perform _login('00000000-0000-0000-0000-00000000000c');
+  begin
+    perform public.consume_magic_wand_quota();
+    legacy_blocked := false;
+  exception when others then null; end;
+
   for i in 1..5 loop
-    r := public.consume_magic_wand_quota();
+    r := public.reserve_magic_wand_attempt();
   end loop;
   has_obelisk := (r->'unlocked_items') ? 'decor:floating_obelisk';
-  sixth := public.consume_magic_wand_quota();
+  sixth := public.reserve_magic_wand_attempt();
   perform _logout();
-  perform _check('SEC-23 magic wand quota rejects anon, caps at 5/min, returns server unlocks',
-    anon_blocked and (r->>'allowed')::boolean = true and has_obelisk
+  perform _check('SEC-23 magic wand quota rejects anon & legacy RPC, caps at 5/min, returns server unlocks',
+    anon_blocked and legacy_blocked and (r->>'allowed')::boolean = true and has_obelisk
     and (sixth->>'allowed')::boolean = false and sixth->>'reason' = 'rate_limited_minute',
     coalesce(sixth::text, ''));
 exception when others then
   perform _logout();
-  perform _check('SEC-23 magic wand quota rejects anon, caps at 5/min, returns server unlocks', false, 'error: ' || sqlerrm);
+  perform _check('SEC-23 magic wand quota rejects anon & legacy RPC, caps at 5/min, returns server unlocks', false, 'error: ' || sqlerrm);
 end $$;
 
 -- =====================================================================
@@ -866,10 +872,11 @@ begin
   exception when others then null; end;
 
   v_promo := public.redeem_promo_code('SKYLAUNCH');
+  declare v_promo_dup jsonb;
   begin
-    perform public.redeem_promo_code('SKYLAUNCH');
-    b_promo_dup := false;
-  exception when others then null; end;
+    v_promo_dup := public.redeem_promo_code('SKYLAUNCH');
+    b_promo_dup := coalesce((v_promo_dup->>'ok')::boolean, true) = false;
+  exception when others then b_promo_dup := true; end;
 
   -- Player A has 160 + 20 (SKYLAUNCH) = 180 Gems; buy world_slot_1 (60 Gems) => 120 Gems, 3 slots
   v_slot_res := public.purchase_utility_pack('world_slot_1');
@@ -1079,7 +1086,7 @@ exception when others then
   perform _check('SEC-32 & OK-16 Blueprint Marketplace enforces unlocks, no self/dup buy & 70/30 split', false, 'error: ' || sqlerrm);
 end $$;
 
--- SEC-33 CAC-016 Server-Authoritative Sky Blitz blocks self-vote, non-participant vote & double reward claim
+-- SEC-33 CAC-016 Server-Authoritative Sky Blitz blocks self-vote, outsider vote, premature 0s finalize & double reward claim
 do $$
 declare
   v_match jsonb;
@@ -1087,12 +1094,15 @@ declare
   b_self_vote boolean := true;
   b_outsider_vote boolean := true;
   b_pre_claim boolean := true;
+  b_early_finalize boolean := true;
   v_claim1 jsonb;
   v_claim2 jsonb;
 begin
   perform _login('00000000-0000-0000-0000-00000000000a');
-  v_match := public.create_blitz_match('SKY99AB2', 'aurora-citadel', 180);
+  -- Also test lowercase room code normalization fix (MEDIUM-07)
+  v_match := public.create_blitz_match('sky99ab2', 'aurora-citadel', 180);
   v_match_id := (v_match->>'id')::uuid;
+  perform public.advance_blitz_phase(v_match_id, 'building');
   perform _logout();
 
   perform _login('00000000-0000-0000-0000-00000000000b');
@@ -1116,6 +1126,18 @@ begin
   exception when others then null; end;
   perform _logout();
 
+  -- Premature 0-second finalize must be blocked (CRITICAL-04)
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  begin
+    perform public.finalize_blitz_match(v_match_id);
+    b_early_finalize := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- Simulate elapsed match (>= 60s) & expired prior blitz_rewards cooldown for player A
+  update public.blitz_matches set created_at = now() - interval '90 seconds', started_at = now() - interval '90 seconds' where id = v_match_id;
+  update public.blitz_rewards set created_at = now() - interval '200 seconds' where user_id = '00000000-0000-0000-0000-00000000000a';
+
   -- Host A finalizes & claims once; second claim returns 0 (idempotent)
   perform _login('00000000-0000-0000-0000-00000000000a');
   perform public.finalize_blitz_match(v_match_id);
@@ -1123,41 +1145,58 @@ begin
   v_claim2 := public.claim_server_blitz_reward(v_match_id);
   perform _logout();
 
-  perform _check('SEC-33 server-authoritative Sky Blitz blocks self/outsider votes & double claims',
-    b_self_vote and b_outsider_vote and b_pre_claim
+  perform _check('SEC-33 server-authoritative Sky Blitz blocks self/outsider votes, 0s finalize & double claims',
+    b_self_vote and b_outsider_vote and b_pre_claim and b_early_finalize
+    and v_match->>'room_code' = 'SKY99AB2'
     and (v_claim1->>'placement')::int = 1
     and (v_claim1->>'stardustAwarded')::int = 80
     and (v_claim2->>'stardustAwarded')::int = 0
     and (v_claim2->>'alreadyClaimed')::boolean = true);
 exception when others then
   perform _logout();
-  perform _check('SEC-33 server-authoritative Sky Blitz blocks self/outsider votes & double claims', false, 'error: ' || sqlerrm);
+  perform _check('SEC-33 server-authoritative Sky Blitz blocks self/outsider votes, 0s finalize & double claims', false, 'error: ' || sqlerrm);
 end $$;
 
--- SEC-34 CAC-022/025 list_public_worlds_summary omits snapshot; pick_duel_matchup excludes caller's own world
+-- SEC-34 CAC-022/025 list_public_worlds_summary omits snapshot; pick_duel_matchup rejects completed contests & stays blind on active contests
 do $$
 declare
   v_summaries jsonb;
+  v_completed jsonb;
   v_matchup jsonb;
+  v_a_owner uuid;
+  v_b_owner uuid;
 begin
   perform _login(null);
   v_summaries := public.list_public_worlds_summary('popular', 10);
   perform _logout();
 
-  -- Make week-one active again momentarily or query week-one as player E (not owner of A or B)
+  -- Completed contest (week-one finalized in SEC-15) returns null
+  perform _login('00000000-0000-0000-0000-00000000000e');
+  v_completed := public.pick_duel_matchup('20000000-0000-0000-0000-000000000001', '{}');
+  perform _logout();
+
+  -- Temporarily reopen week-one as active to verify blind matchmaking
+  update public.challenges set status = 'active' where id = '20000000-0000-0000-0000-000000000001';
   perform _login('00000000-0000-0000-0000-00000000000e');
   v_matchup := public.pick_duel_matchup('20000000-0000-0000-0000-000000000001', '{}');
   perform _logout();
+  update public.challenges set status = 'completed' where id = '20000000-0000-0000-0000-000000000001';
 
-  perform _check('SEC-34 summary RPC omits snapshot; pick_duel_matchup returns valid 1v1 pair',
+  select owner_id into v_a_owner from public.challenge_entries where id = (v_matchup->'entryA'->>'id')::uuid;
+  select owner_id into v_b_owner from public.challenge_entries where id = (v_matchup->'entryB'->>'id')::uuid;
+
+  perform _check('SEC-34 summary RPC omits snapshot; pick_duel_matchup is blind & skips completed contests',
     jsonb_array_length(v_summaries) >= 1
     and not ((v_summaries->0) ? 'snapshot')
+    and v_completed is null
     and (v_matchup->'entryA'->>'id') is not null
     and (v_matchup->'entryB'->>'id') is not null
-    and (v_matchup->'entryA'->>'owner_id') <> '00000000-0000-0000-0000-00000000000e');
+    and (v_matchup->'entryA'->'world'->>'owner_username') = 'anonymous'
+    and v_a_owner <> '00000000-0000-0000-0000-00000000000e'
+    and v_b_owner <> '00000000-0000-0000-0000-00000000000e');
 exception when others then
   perform _logout();
-  perform _check('SEC-34 summary RPC omits snapshot; pick_duel_matchup returns valid 1v1 pair', false, 'error: ' || sqlerrm);
+  perform _check('SEC-34 summary RPC omits snapshot; pick_duel_matchup is blind & skips completed contests', false, 'error: ' || sqlerrm);
 end $$;
 
 -- SEC-35 CAC-028 content_reports forces status=open & admin-only resolve; PDPA delete_my_account_data erases caller data
@@ -1203,6 +1242,381 @@ begin
 exception when others then
   perform _logout();
   perform _check('SEC-35 content_reports guarded & admin-resolved; PDPA delete_my_account_data erases user data', false, 'error: ' || sqlerrm);
+end $$;
+
+-- =====================================================================
+--  011 Comprehensive Security & Bug Fix Regression Tests (SEC-36..SEC-45)
+-- =====================================================================
+
+-- SEC-36 CRITICAL-01: Deleted account cannot recreate profile to farm promos/quotas
+do $$
+declare b_recreate boolean := true;
+begin
+  perform _login('00000000-0000-0000-0000-00000000000f');
+  begin
+    insert into public.profiles (id, username, display_name)
+      values (auth.uid(), 'pdpa_phoenix', 'Respawned');
+    b_recreate := false;
+  exception when others then null; end;
+  perform _logout();
+  perform _check('SEC-36 deleted account tombstoned (cannot recreate profile)', b_recreate);
+end $$;
+
+-- SEC-37 CRITICAL-02 & HIGH-04: Stripe session/amount/currency mismatch blocked; shortfall freezes account & settles on next topup
+do $$
+declare
+  v_oid uuid;
+  v_oid2 uuid;
+  b_bad_amt boolean := true;
+  b_bad_cur boolean := true;
+  b_bad_sess boolean := true;
+  v_rev jsonb;
+  v_frozen_buy boolean := true;
+  v_settled jsonb;
+begin
+  insert into public.topup_orders (user_id, package_id, provider_session_id, amount_thb_satang, gems_expected, status, idempotency_key)
+    values ('00000000-0000-0000-0000-00000000000e', 'gems_starter_39', 'cs_real_1', 3900, 45, 'expired', 'sec37-ord-1')
+    returning id into v_oid;
+
+  perform _login_service();
+  begin
+    perform public.credit_topup_order(v_oid, 'evt_bad_amt', 'cs_real_1', 100, 'thb');
+    b_bad_amt := false;
+  exception when others then null; end;
+  begin
+    perform public.credit_topup_order(v_oid, 'evt_bad_cur', 'cs_real_1', 3900, 'usd');
+    b_bad_cur := false;
+  exception when others then null; end;
+  begin
+    perform public.credit_topup_order(v_oid, 'evt_bad_sess', 'cs_wrong_2', 3900, 'thb');
+    b_bad_sess := false;
+  exception when others then null; end;
+
+  -- Out-of-order paid webhook on 'expired' order succeeds when session/amount/currency match (45 + 15 first bonus = 60 gems)
+  perform public.credit_topup_order(v_oid, 'evt_ok_late', 'cs_real_1', 3900, 'thb');
+  perform _logout();
+
+  -- Player E spends 45 gems (leaving 15 gems), then disputes full order (owes 60 -> deducts 15, debt = 45, frozen = true)
+  perform _login('00000000-0000-0000-0000-00000000000e');
+  perform public.unlock_cosmetic('biome:sakura', 45);
+  perform _logout();
+
+  perform _login_service();
+  v_rev := public.reconcile_topup_reversal(v_oid, 'evt_disp_1', 4200, 'dp_sec37_1');
+  perform _logout();
+
+  -- Frozen account blocked from spending gems
+  perform _login('00000000-0000-0000-0000-00000000000e');
+  begin
+    perform public.purchase_utility_pack('ai_credits_25');
+    v_frozen_buy := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- New top-up settles debt (45) and unfreezes account
+  insert into public.topup_orders (user_id, package_id, provider_session_id, amount_thb_satang, gems_expected, status, idempotency_key)
+    values ('00000000-0000-0000-0000-00000000000e', 'gems_popular_99', 'cs_real_2', 9900, 130, 'pending', 'sec37-ord-2')
+    returning id into v_oid2;
+  perform _login_service();
+  v_settled := public.credit_topup_order(v_oid2, 'evt_settle_2', 'cs_real_2', 9900, 'thb');
+  perform _logout();
+
+  perform _check('SEC-37 Stripe binding, out-of-order recovery, dispute FX clamp, debt freeze & recovery',
+    b_bad_amt and b_bad_cur and b_bad_sess and v_frozen_buy
+    and (v_rev->>'gemsDeducted')::int = 15
+    and (v_rev->>'shortfallDebt')::int = 45
+    and (v_settled->>'debtSettled')::int = 45
+    and (v_settled->>'newGemsBalance')::int = 85
+    and (select not account_frozen and gem_debt = 0 from public.profiles where id = '00000000-0000-0000-0000-00000000000e'));
+exception when others then
+  perform _logout();
+  perform _check('SEC-37 Stripe binding, out-of-order recovery, dispute FX clamp, debt freeze & recovery', false, 'error: ' || sqlerrm);
+end $$;
+
+-- SEC-38 HIGH-01: anon cannot forge guest_lanterns.created_at (backdate or future-date DoS)
+do $$
+declare v_id uuid;
+begin
+  perform _login(null);
+  insert into public.guest_lanterns (world_id, author_name, message, created_at)
+    values ('10000000-0000-0000-0000-00000000000b', 'TimeTraveler', 'future-dos', '2099-01-01T00:00:00Z')
+    returning id into v_id;
+  perform _logout();
+  perform _check('SEC-38 guest_lanterns.created_at forced to now()',
+    (select abs(extract(epoch from (now() - created_at))) < 10 from public.guest_lanterns where id = v_id));
+exception when others then
+  perform _logout();
+  perform _check('SEC-38 guest_lanterns.created_at forced to now()', false, 'error: ' || sqlerrm);
+end $$;
+
+-- SEC-39 HIGH-02 & HIGH-05: Malformed blueprint rejected, post-sale snapshot immutable, price front-run blocked
+do $$
+declare
+  b_bad_json boolean := true;
+  b_rugpull boolean := true;
+  b_frontrun boolean := true;
+  b_stolen_src boolean := true;
+  v_bp_id uuid;
+begin
+  select id into v_bp_id from public.blueprints where title = 'Crystal Citadel BP' limit 1;
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  begin
+    insert into public.blueprints (creator_id, title, price_gems, snapshot)
+      values (auth.uid(), 'DoS Blueprint', 10, '{"buildings":null,"decorations":{}}');
+    b_bad_json := false;
+  exception when others then null; end;
+  begin
+    insert into public.blueprints (creator_id, source_world_id, title, price_gems, snapshot)
+      values (auth.uid(), '10000000-0000-0000-0000-00000000000b', 'Stolen Source BP', 10, '{"buildings":[],"decorations":[]}');
+    b_stolen_src := false;
+  exception when others then null; end;
+  begin
+    update public.blueprints set snapshot = '{}' where id = v_bp_id;
+    b_rugpull := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- Price front-running check by player E (has 85 gems)
+  perform _login('00000000-0000-0000-0000-00000000000e');
+  begin
+    perform public.purchase_blueprint(v_bp_id, 5); -- actual price is 40
+    b_frontrun := false;
+  exception when others then null; end;
+  perform _logout();
+
+  perform _check('SEC-39 blueprint JSON guard, source ownership, post-sale immutability & price lock',
+    b_bad_json and b_stolen_src and b_rugpull and b_frontrun);
+exception when others then
+  perform _logout();
+  perform _check('SEC-39 blueprint JSON guard, source ownership, post-sale immutability & price lock', false, 'error: ' || sqlerrm);
+end $$;
+
+-- SEC-40 HIGH-03: Magic Wand in-flight credit reservation prevents concurrent 1-credit oversubscription
+do $$
+declare
+  r1 jsonb;
+  r2 jsonb;
+begin
+  update public.profiles set ai_credits = 1 where id = '00000000-0000-0000-0000-00000000000e';
+  delete from public.magic_wand_usage where user_id = '00000000-0000-0000-0000-00000000000e';
+  insert into public.magic_wand_usage (user_id, created_at, settled)
+    select '00000000-0000-0000-0000-00000000000e', now() - interval '2 minutes', true from generate_series(1, 5);
+
+  perform _login('00000000-0000-0000-0000-00000000000e');
+  r1 := public.reserve_magic_wand_attempt();
+  r2 := public.reserve_magic_wand_attempt();
+  perform _logout();
+
+  perform _check('SEC-40 magic wand blocks concurrent 2nd reservation when only 1 ai_credit available',
+    (r1->>'allowed')::boolean = true and (r2->>'allowed')::boolean = false and r2->>'reason' = 'ai_credits_exhausted',
+    format('r1=%s r2=%s', r1, r2));
+exception when others then
+  perform _logout();
+  perform _check('SEC-40 magic wand blocks concurrent 2nd reservation when only 1 ai_credit available', false, 'error: ' || sqlerrm);
+end $$;
+
+-- SEC-41 HIGH-07 & HIGH-11: Trigger expression bypass, world_pins trigger & javascript: pin URL blocked
+do $$
+declare
+  b_concat boolean := true;
+  b_pin_trig boolean := true;
+  b_js_pin boolean := true;
+begin
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  begin
+    update public.worlds set snapshot = '{"meta":{"weather":"moonlit"},"islands":[{"id":1}],"buildings":[{"id":1}],"triggers":[{"id":1,"sql_action":"INSERT INTO decorations (island_id, kind) VALUES (1, ''sky_'' || ''dragon'');"}]}'
+      where id = '10000000-0000-0000-0000-00000000000a';
+    b_concat := false;
+  exception when others then null; end;
+  begin
+    update public.worlds set snapshot = '{"meta":{"weather":"moonlit"},"islands":[{"id":1}],"buildings":[{"id":1}],"triggers":[{"id":1,"sql_action":"INSERT INTO world_pins (building_id, label, url) VALUES (1, ''x'', ''https://ok.test'');"}]}'
+      where id = '10000000-0000-0000-0000-00000000000a';
+    b_pin_trig := false;
+  exception when others then null; end;
+  begin
+    update public.worlds set snapshot = '{"meta":{"weather":"moonlit"},"islands":[{"id":1}],"buildings":[{"id":1}],"pins":[{"id":1,"building_id":1,"label":"Bad","url":"javascript:alert(1)"}]}'
+      where id = '10000000-0000-0000-0000-00000000000a';
+    b_js_pin := false;
+  exception when others then null; end;
+  perform _logout();
+
+  perform _check('SEC-41 trigger obfuscation, world_pins trigger & non-https pin URLs blocked',
+    b_concat and b_pin_trig and b_js_pin);
+end $$;
+
+-- SEC-42 MEDIUM-01, MEDIUM-03, MEDIUM-04, MEDIUM-05: Profile wallet privacy, thumbnail_url check, visit oracle, NULL season track
+do $$
+declare
+  b_anon_wallet boolean := true;
+  b_bad_thumb boolean := true;
+  b_null_track boolean := true;
+  v_priv_burst int;
+begin
+  perform _login(null);
+  begin
+    perform gems from public.profiles limit 1;
+    b_anon_wallet := false;
+  exception when insufficient_privilege then null; end;
+
+  -- increment_world_visit on private world (world-c was hidden in OK-10) must NOT write to world_visit_burst or raise FK error on random UUID
+  perform public.increment_world_visit('10000000-0000-0000-0000-00000000000c');
+  perform public.increment_world_visit('99999999-9999-4999-8999-999999999999');
+  perform _logout();
+
+  select count(*) into v_priv_burst from public.world_visit_burst where world_id = '10000000-0000-0000-0000-00000000000c';
+
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  begin
+    update public.worlds set thumbnail_url = 'javascript:alert(1)' where id = '10000000-0000-0000-0000-00000000000a';
+    b_bad_thumb := false;
+  exception when others then null; end;
+  perform _logout();
+
+  perform _login('00000000-0000-0000-0000-00000000000c');
+  begin
+    perform public.claim_season_reward('season_1_aurora', 1, null);
+    b_null_track := false;
+  exception when others then null; end;
+  perform _logout();
+
+  perform _check('SEC-42 profile wallet columns hidden from anon, visit oracle closed, thumbnail & NULL season track blocked',
+    b_anon_wallet and b_bad_thumb and b_null_track and v_priv_burst = 0);
+exception when others then
+  perform _logout();
+  perform _check('SEC-42 profile wallet columns hidden from anon, visit oracle closed, thumbnail & NULL season track blocked', false, 'error: ' || sqlerrm);
+end $$;
+
+-- SEC-43 Second-pass security checks: helper RPC privacy, promo brute-force persistence, comment/SQLite-3.49 trigger bypass, join_blitz_match_by_code & orphaned blueprint preservation
+do $$
+declare
+  b_anon_slots boolean := true;
+  b_cross_unlocks boolean := true;
+  b_comment_trig boolean := true;
+  b_replace_trig boolean := true;
+  b_blob_trig boolean := true;
+  b_semi_str_trig boolean := true;
+  v_promo_res jsonb;
+  v_promo_throttled boolean := false;
+  v_match jsonb;
+  v_joined jsonb;
+  v_bp_id uuid;
+  v_orphaned_found boolean := false;
+  i int;
+begin
+  -- 1. anon cannot call get_owner_world_slots or is_account_deleted
+  perform _login(null);
+  begin
+    perform public.get_owner_world_slots('00000000-0000-0000-0000-00000000000a');
+    b_anon_slots := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- 2. User B cannot probe User A's unlocked_items via validate_world_unlocks RPC
+  perform _login('00000000-0000-0000-0000-00000000000b');
+  begin
+    perform public.validate_world_unlocks('00000000-0000-0000-0000-00000000000a', 'eclipse', '{}'::jsonb);
+    b_cross_unlocks := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- 3. Comment quote-desync, replace(), and X'...' blob literals blocked in trigger SQL
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  begin
+    update public.worlds set snapshot = jsonb_build_object(
+      'meta', jsonb_build_object('weather','moonlit'),
+      'islands', jsonb_build_array(jsonb_build_object('id',1)),
+      'buildings', jsonb_build_array(jsonb_build_object('id',1)),
+      'triggers', jsonb_build_array(jsonb_build_object('id',1,'sql_action', E'-- ''\nINSERT INTO decorations (island_id, kind) VALUES (1, ''sky_dragon''); -- '''))
+    ) where id = '10000000-0000-0000-0000-00000000000a';
+    b_comment_trig := false;
+  exception when others then null; end;
+
+  begin
+    update public.worlds set snapshot = jsonb_build_object(
+      'meta', jsonb_build_object('weather','moonlit'),
+      'islands', jsonb_build_array(jsonb_build_object('id',1)),
+      'buildings', jsonb_build_array(jsonb_build_object('id',1)),
+      'triggers', jsonb_build_array(jsonb_build_object('id',1,'sql_action', 'INSERT INTO decorations (island_id, kind) VALUES (1, replace(''sky-dragon'', ''-'', ''_''));'))
+    ) where id = '10000000-0000-0000-0000-00000000000a';
+    b_replace_trig := false;
+  exception when others then null; end;
+
+  begin
+    update public.worlds set snapshot = jsonb_build_object(
+      'meta', jsonb_build_object('weather','moonlit'),
+      'islands', jsonb_build_array(jsonb_build_object('id',1)),
+      'buildings', jsonb_build_array(jsonb_build_object('id',1)),
+      'triggers', jsonb_build_array(jsonb_build_object('id',1,'sql_action', 'INSERT INTO decorations (island_id, kind) VALUES (1, X''736b795f647261676f6e'');'))
+    ) where id = '10000000-0000-0000-0000-00000000000a';
+    b_blob_trig := false;
+  exception when others then null; end;
+
+  -- Semicolon inside a string literal must NOT desync quote scanning
+  begin
+    update public.worlds set snapshot = jsonb_build_object(
+      'meta', jsonb_build_object('weather','moonlit'),
+      'islands', jsonb_build_array(jsonb_build_object('id',1)),
+      'buildings', jsonb_build_array(jsonb_build_object('id',1)),
+      'triggers', jsonb_build_array(jsonb_build_object('id',1,'sql_action', 'INSERT INTO decorations (island_id, color, kind) VALUES (1, '';'', ''sky_dragon'');'))
+    ) where id = '10000000-0000-0000-0000-00000000000a';
+    b_semi_str_trig := false;
+  exception when others then null; end;
+  perform _logout();
+
+  -- 4. Failed promo attempts commit to promo_attempts and throttle after 10 failures
+  perform _login('00000000-0000-0000-0000-00000000000b');
+  for i in 1..11 loop
+    v_promo_res := public.redeem_promo_code('NOPE' || i);
+    if i = 11 and (v_promo_res->>'ok')::boolean = false and (v_promo_res->>'error') ilike '%too many promo%' then
+      v_promo_throttled := true;
+    end if;
+  end loop;
+  perform _logout();
+
+  -- 5. join_blitz_match_by_code joins an active lobby by room code
+  perform _login('00000000-0000-0000-0000-00000000000a');
+  v_match := public.create_blitz_match('CODE999', 'aurora-citadel', 180);
+  perform _logout();
+  perform _login('00000000-0000-0000-0000-00000000000b');
+  v_joined := public.join_blitz_match_by_code('code999');
+  perform _logout();
+
+  -- 6. Buyer still sees purchased blueprint in list_blueprint_catalog after creator deletes account
+  -- (Create a temporary creator + blueprint + buyer C purchase, delete temp creator, check catalog)
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000f1', 'temp-creator@example.com');
+  insert into public.profiles (id, username, display_name) values ('00000000-0000-0000-0000-0000000000f1', 'temp_creator', 'Temp Creator');
+  perform _login('00000000-0000-0000-0000-0000000000f1');
+  insert into public.blueprints (creator_id, title, price_gems, snapshot, is_published)
+    values (auth.uid(), 'Surviving Archive BP', 10, '{"meta":{"weather":"moonlit"},"islands":[{"id":1}],"buildings":[{"id":1}],"decorations":[]}', true)
+    returning id into v_bp_id;
+  perform _logout();
+
+  perform _login('00000000-0000-0000-0000-00000000000c');
+  perform public.purchase_blueprint(v_bp_id, 10);
+  perform _logout();
+
+  perform _login('00000000-0000-0000-0000-0000000000f1');
+  perform public.delete_my_account_data();
+  perform _logout();
+
+  perform _login('00000000-0000-0000-0000-00000000000c');
+  select exists (
+    select 1 from public.list_blueprint_catalog(100, 0) as item
+    where item->>'title' = 'Surviving Archive BP'
+      and (item->>'owned')::boolean = true
+      and item->'snapshot' is not null
+  ) into v_orphaned_found;
+  perform _logout();
+
+  perform _check('SEC-43 RPC privacy, promo throttling persistence, comment/blob/semicolon trigger blocks, blitz join-by-code & orphaned BP catalog',
+    b_anon_slots and b_cross_unlocks and b_comment_trig and b_replace_trig and b_blob_trig and b_semi_str_trig
+    and v_promo_throttled and (v_joined->>'id') = (v_match->>'id') and v_orphaned_found,
+    format('slots=%s unlocks=%s cmt=%s rep=%s blob=%s semi=%s promo=%s blitz=%s bp=%s',
+      b_anon_slots, b_cross_unlocks, b_comment_trig, b_replace_trig, b_blob_trig, b_semi_str_trig,
+      v_promo_throttled, ((v_joined->>'id') = (v_match->>'id')), v_orphaned_found));
+exception when others then
+  perform _logout();
+  perform _check('SEC-43 RPC privacy, promo throttling persistence, comment/blob trigger blocks, blitz join-by-code & orphaned BP catalog', false, 'error: ' || sqlerrm);
 end $$;
 
 -- ---------- report ----------

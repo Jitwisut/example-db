@@ -97,6 +97,9 @@ function probeCssColor(key: string): string | null {
   return parsed && /^#[0-9a-f]{6}$/i.test(parsed) ? parsed : null
 }
 
+const hasOwn = (obj: Record<string, string>, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(obj, key)
+
 export function lightColor(value: string | null | undefined): { ok: boolean; hex: string } {
   const raw = String(value ?? '').trim()
   const key = raw.toLowerCase()
@@ -104,8 +107,8 @@ export function lightColor(value: string | null | undefined): { ok: boolean; hex
   if (hit) return hit
 
   let out: { ok: boolean; hex: string }
-  const mapped = THAI_COLORS[raw] ?? key
-  if (LIGHT_COLORS[mapped]) {
+  const mapped = hasOwn(THAI_COLORS, raw) ? THAI_COLORS[raw] : key
+  if (hasOwn(LIGHT_COLORS, mapped)) {
     out = { ok: true, hex: LIGHT_COLORS[mapped] }
   } else if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(key)) {
     const hex =
@@ -136,9 +139,9 @@ function darkenHex(hex: string, factor = 0.65): string {
 export function roofHex(color: string | null | undefined): string {
   const raw = String(color ?? '').trim()
   const key = raw.toLowerCase()
-  if (ROOF_HEX[key]) return ROOF_HEX[key]
-  const mapped = THAI_COLORS[raw]
-  if (mapped && ROOF_HEX[mapped]) return ROOF_HEX[mapped]
+  if (hasOwn(ROOF_HEX, key)) return ROOF_HEX[key]
+  const mapped = hasOwn(THAI_COLORS, raw) ? THAI_COLORS[raw] : undefined
+  if (mapped && hasOwn(ROOF_HEX, mapped)) return ROOF_HEX[mapped]
   const c = lightColor(raw)
   return c.ok ? darkenHex(c.hex, 0.65) : '#8a7a6a'
 }

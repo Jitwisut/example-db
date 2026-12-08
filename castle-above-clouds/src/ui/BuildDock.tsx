@@ -12,15 +12,17 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Search,
   Sparkles,
   Trophy,
   Wind,
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getCosmeticByKey, isItemUnlocked } from '../domain/cosmetics'
 import {
+  ALL_CATALOG_ITEMS,
   BUILDING_CATALOG,
   CASTLE_DECOR_CATALOG,
   type CatalogItem,
@@ -117,7 +119,19 @@ export function BuildDock(props: BuildDockProps) {
   const { t, lang } = usePrefs()
   const isTh = lang === 'th'
   const [tab, setTab] = useState<DockTab>('buildings')
+  const [searchQuery, setSearchQuery] = useState('')
   const [previewItem, setPreviewItem] = useState<CatalogItem>(BUILDING_CATALOG[0])
+
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  const visibleItems = useMemo(() => {
+    if (!trimmedQuery) {
+      return tab === 'islands' ? [] : CATALOG_BY_TAB[tab]
+    }
+    return ALL_CATALOG_ITEMS.filter((item) => {
+      const hay = `${item.thaiLabel} ${item.label} ${item.kind} ${item.description}`.toLowerCase()
+      return hay.includes(trimmedQuery)
+    })
+  }, [tab, trimmedQuery])
 
   const focusedItem = activeItem ?? previewItem
 
@@ -270,9 +284,38 @@ export function BuildDock(props: BuildDockProps) {
             })}
           </div>
 
+          {/* Compact Catalog Search Input (searches across all 65 items in TH/EN) */}
+          <div className="build-search-wrap">
+            <Search size={13} className="build-search__icon" aria-hidden="true" />
+            <input
+              type="search"
+              className="build-search__input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={isTh ? 'ค้นหาไอเทม (เช่น วิหาร, เจดีย์, บ่อน้ำ...)' : 'Search items (e.g. cathedral, pond...)'}
+              aria-label={isTh ? 'ค้นหาสิ่งปลูกสร้างและของตกแต่ง' : 'Search buildings and decorations'}
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className="build-search__clear"
+                onClick={() => setSearchQuery('')}
+                aria-label={isTh ? 'ล้างคำค้นหา' : 'Clear search'}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
           {/* Category Label + Quota Progress Strip */}
           <div className="build-meta-row">
-            <span className="build-meta-row__cat">{t(`dock.tab.${tab}` as TKey)}</span>
+            <span className="build-meta-row__cat">
+              {trimmedQuery
+                ? isTh
+                  ? `ผลการค้นหา (${visibleItems.length})`
+                  : `Results (${visibleItems.length})`
+                : `${t(`dock.tab.${tab}` as TKey)}${tab !== 'islands' ? ` (${CATALOG_BY_TAB[tab].length})` : ''}`}
+            </span>
             <span className={`build-meta-row__quota num ${quota.used >= quota.max ? 'is-full' : ''}`}>
               {quota.used}/{quota.max}
             </span>
@@ -280,7 +323,7 @@ export function BuildDock(props: BuildDockProps) {
 
           {/* 3-Column 3D Thumbnail Grid */}
           <div className="build-grid-scroll" id="dock-panel" role="tabpanel" aria-labelledby={`dock-tab-${tab}`}>
-            {tab === 'islands' ? (
+            {tab === 'islands' && !trimmedQuery ? (
               <div className="build-islands-list">
                 <button
                   type="button"
@@ -319,9 +362,13 @@ export function BuildDock(props: BuildDockProps) {
                   </span>
                 </button>
               </div>
+            ) : visibleItems.length === 0 ? (
+              <div className="build-search-empty">
+                {isTh ? 'ไม่พบไอเทมที่ตรงกับคำค้นหา' : 'No matching items found'}
+              </div>
             ) : (
               <div className="build-grid">
-                {CATALOG_BY_TAB[tab].map((item) => {
+                {visibleItems.map((item) => {
                   const unlocked = isItemUnlocked(item.lockedKey, props.unlockedItems)
                   const cosmetic = item.lockedKey ? getCosmeticByKey(item.lockedKey) : undefined
                   const cost = cosmetic?.cost ?? 0

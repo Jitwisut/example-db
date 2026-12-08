@@ -34,6 +34,7 @@ interface ArenaModalProps {
   currentSnapshot: WorldSnapshot | null
   publishedWorld: PublishedWorld | null
   session: AuthSession | null
+  repoMode?: 'supabase' | 'local'
   onClose: () => void
   onSubmitCurrentWorld: (challengeId: string) => Promise<void>
   onBuildForChallenge: (challenge: Challenge) => void
@@ -49,6 +50,7 @@ export function ArenaModal({
   currentSnapshot,
   publishedWorld,
   session,
+  repoMode = 'local',
   onClose,
   onSubmitCurrentWorld,
   onBuildForChallenge,
@@ -126,15 +128,27 @@ export function ArenaModal({
               {budgetReport && !budgetReport.ok ? (
                 <ErrorNote>{t('arena.cantSubmit', { why: budgetReport.errors.join(' · ') })}</ErrorNote>
               ) : null}
+              {!currentSnapshot && session ? (
+                <div className="notice notice--brass">
+                  {lang === 'th'
+                    ? 'กรุณากลับไปที่เกาะของคุณในโหมดสร้าง (/build) เพื่อส่งผลงานเข้าประกวด'
+                    : 'Open your own island in Build mode (/build) to enter the contest.'}
+                </div>
+              ) : null}
               {error ? <ErrorNote>{error}</ErrorNote> : null}
 
               <div className="row">
                 <button
                   type="button"
                   className="btn btn--primary"
-                  disabled={busy || activeChallenge.status !== 'active'}
+                  disabled={
+                    busy ||
+                    activeChallenge.status !== 'active' ||
+                    (Boolean(session) && (!currentSnapshot || (budgetReport !== null && !budgetReport.ok)))
+                  }
                   aria-busy={busy}
                   onClick={async () => {
+                    if (busy) return
                     if (!session) {
                       onClose()
                       onOpenAuth()
@@ -153,7 +167,7 @@ export function ArenaModal({
                 >
                   {session ? <Sparkles size={15} aria-hidden="true" /> : <LogIn size={15} aria-hidden="true" />}
                   {session ? t('arena.submit') : t('nav.signIn')}
-                  {session ? <span className="num">+{ECONOMY.rewardSubmitChallenge}</span> : null}
+                  {session && repoMode === 'local' ? <span className="num">+{ECONOMY.rewardSubmitChallenge}</span> : null}
                 </button>
                 <button
                   type="button"
@@ -240,6 +254,7 @@ export function ShopModal({
   repoMode = 'local',
   initialTab = 'cosmetics',
   topUpPackages,
+  topUpLoading = false,
   onClose,
   onUnlock,
   onEquipItem,
@@ -255,6 +270,7 @@ export function ShopModal({
   repoMode?: 'supabase' | 'local'
   initialTab?: ShopTab
   topUpPackages?: TopUpPackage[]
+  topUpLoading?: boolean
   onClose: () => void
   onUnlock: (itemKey: string) => Promise<void>
   onEquipItem: (item: CosmeticItem) => void
@@ -377,9 +393,10 @@ export function ShopModal({
                     <button
                       type="button"
                       className={`btn btn--block ${canAfford && session ? 'btn--primary' : ''}`}
-                      disabled={busyKey === item.key}
+                      disabled={busyKey !== null}
                       aria-busy={busyKey === item.key}
                       onClick={async () => {
+                        if (busyKey !== null) return
                         if (!session) {
                           onClose()
                           onOpenAuth()
@@ -433,6 +450,7 @@ export function ShopModal({
           session={session}
           repoMode={repoMode}
           packages={topUpPackages}
+          loading={topUpLoading}
           onCreateCheckout={onCreateCheckout}
           onOpenAuth={() => {
             onClose()
@@ -513,10 +531,35 @@ export function AdminPanelModal({
 
   const isAdmin = Boolean(session?.profile.is_admin)
 
+  const runAdminAction = async (fn: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await fn()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const numberField = (labelKey: TKey, value: number, set: (n: number) => void, min: number, max: number) => (
     <Field label={t(labelKey)}>
       {(id) => (
-        <input id={id} className="input num" type="number" min={min} max={max} value={value} onChange={(e) => set(+e.target.value)} />
+        <input
+          id={id}
+          className="input num"
+          type="number"
+          min={min}
+          max={max}
+          value={value}
+          onChange={(e) => {
+            const parsed = Number(e.target.value)
+            if (Number.isFinite(parsed)) set(parsed)
+          }}
+          onBlur={() => set(Math.max(min, Math.min(max, Math.round(Number.isFinite(value) ? value : min))))}
+        />
       )}
     </Field>
   )
@@ -553,23 +596,24 @@ export function AdminPanelModal({
             className="box stack"
             onSubmit={async (e) => {
               e.preventDefault()
-              setBusy(true)
-              setError('')
-              try {
+              await runAdminAction(async () => {
+                const clampInt = (n: number, min: number, max: number) =>
+                  Math.max(min, Math.min(max, Math.round(Number.isFinite(n) ? n : min)))
                 await onCreateChallenge({
                   slug: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString(36).slice(-3)}`,
                   title,
                   thai_title: thaiTitle,
                   theme_prompt: prompt,
                   recommended_weather: weather,
-                  budget: { maxIslands, maxBuildings, maxDecorations, maxLanterns },
-                  durationDays,
+                  budget: {
+                    maxIslands: clampInt(maxIslands, 1, 12),
+                    maxBuildings: clampInt(maxBuildings, 3, 60),
+                    maxDecorations: clampInt(maxDecorations, 5, 120),
+                    maxLanterns: clampInt(maxLanterns, 3, 80),
+                  },
+                  durationDays: clampInt(durationDays, 1, 30),
                 })
-              } catch (err) {
-                setError(err instanceof Error ? err.message : String(err))
-              } finally {
-                setBusy(false)
-              }
+              })
             }}
           >
             <h3 className="section-label" style={{ margin: 0 }}>
@@ -649,17 +693,17 @@ export function AdminPanelModal({
                   </div>
                   <div className="row">
                     {ch.status !== 'active' && ch.status !== 'completed' ? (
-                      <button type="button" className="btn btn--sm" onClick={() => onUpdateStatus(ch.id, 'active')}>
+                      <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void runAdminAction(() => onUpdateStatus(ch.id, 'active'))}>
                         {t('admin.open')}
                       </button>
                     ) : null}
                     {ch.status === 'active' ? (
-                      <button type="button" className="btn btn--sm" onClick={() => onUpdateStatus(ch.id, 'voting')}>
+                      <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void runAdminAction(() => onUpdateStatus(ch.id, 'voting'))}>
                         {t('admin.toVoting')}
                       </button>
                     ) : null}
                     {ch.status !== 'completed' ? (
-                      <button type="button" className="btn btn--sm btn--primary" onClick={() => onFinalize(ch.id)}>
+                      <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void runAdminAction(() => onFinalize(ch.id))}>
                         <Crown size={14} aria-hidden="true" /> {t('admin.finalize')}
                       </button>
                     ) : null}
@@ -670,17 +714,20 @@ export function AdminPanelModal({
           </section>
 
           <section className="stack-sm">
-            <h3 className="section-label">{t('admin.moderation', { n: Math.min(8, worlds.length) })}</h3>
+            <h3 className="section-label">{t('admin.moderation', { n: Math.min(16, worlds.length) })}</h3>
             <div className="list scroll-area">
-              {worlds.slice(0, 8).map((w) => (
+              {worlds.slice(0, 16).map((w) => (
                 <div key={w.id} className="list-row">
                   <div className="list-row__main">
-                    <div className="list-row__title">{w.title}</div>
+                    <div className="list-row__title row" style={{ gap: '0.4rem' }}>
+                      <span>{w.title}</span>
+                      {!w.is_public ? <span className="chip">{lang === 'th' ? 'ซ่อนอยู่' : 'Hidden'}</span> : null}
+                    </div>
                     <div className="list-row__meta">
                       @{w.owner_username} · {t('common.elo', { n: w.elo_rating })}
                     </div>
                   </div>
-                  <button type="button" className="btn btn--sm" onClick={() => onToggleWorldPublic(w.id, !w.is_public)}>
+                  <button type="button" className="btn btn--sm" disabled={busy} onClick={() => void runAdminAction(() => onToggleWorldPublic(w.id, !w.is_public))}>
                     {w.is_public ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
                     {w.is_public ? t('admin.hide') : t('admin.show')}
                   </button>
@@ -708,10 +755,10 @@ export function AdminPanelModal({
                     </div>
                     {rep.status === 'open' ? (
                       <div className="row">
-                        <button type="button" className="btn btn--sm btn--primary" onClick={() => onResolveReport(rep.id, 'resolved')}>
+                        <button type="button" className="btn btn--sm btn--primary" disabled={busy} onClick={() => void runAdminAction(() => onResolveReport(rep.id, 'resolved'))}>
                           {lang === 'th' ? 'จัดการแล้ว' : 'Resolve'}
                         </button>
-                        <button type="button" className="btn btn--sm btn--ghost" onClick={() => onResolveReport(rep.id, 'dismissed')}>
+                        <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void runAdminAction(() => onResolveReport(rep.id, 'dismissed'))}>
                           {lang === 'th' ? 'ยกคำร้อง' : 'Dismiss'}
                         </button>
                       </div>

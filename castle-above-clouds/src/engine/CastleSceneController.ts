@@ -37,6 +37,7 @@ import {
 import { type DataLanternEntity, GuestLanternSystem, makeLanternMesh } from './builders/lanterns'
 import { type CatalogItem, findCatalogItem } from './catalog'
 import { lightColor, roofHex } from './colors'
+import { disposeObject3D } from './dispose'
 import { DUEL_OFFSET_X, DuelSceneManager } from './duelScene'
 import { altY, mesh } from './geometry'
 import { type MaterialBundle, createMaterials } from './materials'
@@ -98,6 +99,7 @@ interface BuildingEntity {
   slots: THREE.Object3D[]
   windows: WindowItem[]
   winBatch: WindowBatch | null
+  flags: AnimatedFlag[]
   cleanupAnimators: (() => void)[]
   size: THREE.Vector3
   spawn: number
@@ -120,6 +122,8 @@ interface RouteEntity {
   row: RouteRow
   dots: THREE.Points
   anchor: THREE.Vector3
+  fromKey: string
+  toKey: string
 }
 
 export interface PlacementCommitPayload {
@@ -199,7 +203,7 @@ export class CastleSceneController {
 
   // SQL visual overlays
   private vizObjs: THREE.Object3D[] = []
-  private vizUpdaters: ((dt: number, elapsed: number) => void)[] = []
+  private vizUpdaters: ((dt: number, elapsed: number) => boolean | void)[] = []
   private labels = new Map<string, ProjectedLabel>()
   private lampTagsVisible = false
   private currentSnapshot: WorldSnapshot | null = null
@@ -226,6 +230,7 @@ export class CastleSceneController {
     | { kind: 'reel'; t: number; dur: number; radius: number; startAngle: number; center: THREE.Vector3 } = { kind: null }
   private orbitEnabled = true
   private lastInputAt = performance.now()
+  private drawerOpen = false
   private viewShift = 0
 
   // Pointer + frame loop
@@ -253,13 +258,15 @@ export class CastleSceneController {
     private labelContainer: HTMLDivElement,
     private callbacks: SceneCallbacks = {},
   ) {
+    const initW = Math.max(1, window.innerWidth)
+    const initH = Math.max(1, window.innerHeight)
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       powerPreference: 'high-performance',
     })
     this.renderer.setPixelRatio(this.pixelRatio)
-    this.renderer.setSize(window.innerWidth, window.innerHeight)
+    this.renderer.setSize(initW, initH)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.22
@@ -267,7 +274,7 @@ export class CastleSceneController {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 1200)
+    this.camera = new THREE.PerspectiveCamera(40, initW / initH, 0.1, 1200)
     this.camera.position.copy(this.heroPos)
 
     this.controls = new OrbitControls(this.camera, canvas)
@@ -289,7 +296,7 @@ export class CastleSceneController {
     this.composer.renderTarget2.samples = 4
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloom = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      new THREE.Vector2(initW, initH),
       0.62,
       0.55,
       0.92,
@@ -306,10 +313,10 @@ export class CastleSceneController {
     this.duelScene = new DuelSceneManager(this.scene, this.mats, this.TEX)
     this.blitzScene = new BlitzSceneManager(this.scene, this.mats, this.TEX)
 
-    // Light pool for active data lanterns
+    // Light pool for active data lanterns (parented to singleRoot so hidden in /sky and /duel)
     for (let i = 0; i < 8; i++) {
       const l = new THREE.PointLight('#ffad62', 0, 8, 2)
-      this.scene.add(l)
+      this.singleRoot.add(l)
       this.lightPool.push({ light: l, owner: null })
     }
 
@@ -363,14 +370,33 @@ export class CastleSceneController {
     this.canvas.addEventListener('contextmenu', this.onContextMenu)
   }
 
+  private finite(val: unknown, fallback: number): number {
+    const n = Number(val)
+    return Number.isFinite(n) ? n : fallback
+  }
+
+  private clampScale(val: unknown): number {
+    return Math.max(0.2, Math.min(4.0, this.finite(val, 1)))
+  }
+
+  private disposeOpts() {
+    return {
+      sharedMaterials: this.mats.sharedSet,
+      sharedTextures: this.TEX.sharedSet,
+      onDisposeMaterial: this.mats.releaseRoofMaterial,
+    }
+  }
+
   private onResize = () => {
     const w = window.innerWidth
     const h = window.innerHeight
+    if (w <= 0 || h <= 0) return
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h)
     this.composer.setSize(w, h)
     this.bloom.setSize(w, h)
+    this.viewShift = this.drawerOpen && w > 900 ? -w * 0.11 : 0
   }
 
   private onKeyDown = (ev: KeyboardEvent) => {
@@ -403,6 +429,7 @@ export class CastleSceneController {
   }
 
   private onPointerMove = (ev: PointerEvent) => {
+    if (window.innerWidth <= 0 || window.innerHeight <= 0) return
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
 
@@ -446,6 +473,7 @@ export class CastleSceneController {
     const moved = Math.hypot(ev.clientX - this.downPos[0], ev.clientY - this.downPos[1])
     this.downPos = null
     if (moved > 6) return
+    if (window.innerWidth <= 0 || window.innerHeight <= 0) return
 
     this.pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1)
     this.raycaster.setFromCamera(this.pointer, this.camera)
@@ -553,10 +581,12 @@ export class CastleSceneController {
   cancelPlacement(notify = true) {
     if (this.ghostGroup) {
       this.scene.remove(this.ghostGroup)
+      disposeObject3D(this.ghostGroup, this.disposeOpts())
       this.ghostGroup = null
     }
     if (this.ghostRing) {
       this.scene.remove(this.ghostRing)
+      disposeObject3D(this.ghostRing, this.disposeOpts())
       this.ghostRing = null
     }
     this.placingItem = null
@@ -568,8 +598,16 @@ export class CastleSceneController {
   }
 
   private rebuildGhostMesh() {
-    if (this.ghostGroup) this.scene.remove(this.ghostGroup)
-    if (this.ghostRing) this.scene.remove(this.ghostRing)
+    if (this.ghostGroup) {
+      this.scene.remove(this.ghostGroup)
+      disposeObject3D(this.ghostGroup, this.disposeOpts())
+      this.ghostGroup = null
+    }
+    if (this.ghostRing) {
+      this.scene.remove(this.ghostRing)
+      disposeObject3D(this.ghostRing, this.disposeOpts())
+      this.ghostRing = null
+    }
     if (!this.placingItem) return
 
     const item = this.placingItem
@@ -590,7 +628,8 @@ export class CastleSceneController {
         },
         {
           mats: this.mats,
-          getRoofMaterial: () => this.mats.createRoofMaterial(this.placingColor),
+          // Avoid allocating a bespoke roof material (and registering aurora roofs) since ghost overrides all materials
+          getRoofMaterial: () => this.mats.plaster as unknown as THREE.MeshPhysicalMaterial,
           registerFlag: () => {},
           registerAnimator: () => () => {},
           isGhost: true,
@@ -631,14 +670,30 @@ export class CastleSceneController {
       depthWrite: false,
       wireframe: false,
     })
+    const replacedMats = new Set<THREE.Material>()
+    let ghostMatUsed = false
     grp.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         const m = o as THREE.Mesh
+        const prev = m.material
+        if (Array.isArray(prev)) {
+          for (const pm of prev) if (!this.mats.sharedSet.has(pm)) replacedMats.add(pm)
+        } else if (prev && !this.mats.sharedSet.has(prev)) {
+          replacedMats.add(prev)
+        }
         m.material = ghostMat
+        ghostMatUsed = true
         m.castShadow = false
         m.receiveShadow = false
       }
     })
+    if (!ghostMatUsed) {
+      ghostMat.dispose()
+    }
+    for (const pm of replacedMats) {
+      this.mats.releaseRoofMaterial(pm)
+      pm.dispose()
+    }
     grp.visible = false
     grp.scale.setScalar(this.placingScale)
     grp.rotation.y = this.placingRotY
@@ -756,16 +811,18 @@ export class CastleSceneController {
       if (!next || changedShape) {
         this.removeIslandEntity(id)
       } else {
-        ent.baseY = Math.max(-10, Math.min(20, altY(Number(next.altitude) || 1200)))
+        ent.baseY = Math.max(-10, Math.min(20, altY(this.finite(next.altitude, 1200))))
         ent.row = { ...next }
       }
     }
     for (const row of snapshot.islands) {
       if (!this.islands.has(row.id)) {
+        const ix = row.x !== null ? Number(row.x) : NaN
+        const iz = row.z !== null ? Number(row.z) : NaN
         const pos =
-          row.x !== null && row.z !== null
-            ? { x: Number(row.x), z: Number(row.z) }
-            : findFreeIslandSpot(row.id, [...this.islands.values()], Number(row.radius) || 5.2)
+          Number.isFinite(ix) && Number.isFinite(iz)
+            ? { x: ix, z: iz }
+            : findFreeIslandSpot(row.id, [...this.islands.values()], this.finite(row.radius, 5.2))
         const ent = buildIslandEntity(row, pos, this.mats, animate, activeBiome)
         this.islands.set(row.id, ent)
         this.singleRoot.add(ent.group)
@@ -776,6 +833,7 @@ export class CastleSceneController {
     // 2. Buildings
     const nextBuildings = new Map(snapshot.buildings.map((r) => [r.id, r]))
     const rebuiltBuildings = new Set<number>()
+    const movedBuildings = new Set<number>()
     for (const [id, ent] of [...this.buildings]) {
       const next = nextBuildings.get(id)
       if (!next) {
@@ -796,11 +854,21 @@ export class CastleSceneController {
         if (next.roof_color !== ent.row.roof_color) {
           this.tweenRoof(id, next.roof_color, animate)
         }
+        const transformChanged =
+          next.x !== ent.row.x ||
+          next.z !== ent.row.z ||
+          Number(next.rot_y) !== Number(ent.row.rot_y) ||
+          Number(next.scale) !== Number(ent.row.scale)
         if (next.x !== null && next.z !== null) {
-          ent.group.position.set(Number(next.x), 0, Number(next.z))
+          const bx = Number(next.x)
+          const bz = Number(next.z)
+          if (Number.isFinite(bx) && Number.isFinite(bz)) {
+            ent.group.position.set(bx, 0, bz)
+          }
         }
-        ent.group.rotation.y = Number(next.rot_y) || 0
-        ent.group.scale.setScalar(Number(next.scale) || 1)
+        ent.group.rotation.y = this.finite(next.rot_y, 0)
+        ent.group.scale.setScalar(this.clampScale(next.scale))
+        if (transformChanged) movedBuildings.add(id)
         ent.row = { ...next }
       }
     }
@@ -828,10 +896,14 @@ export class CastleSceneController {
         this.createDecorationEntity(next, animate)
       } else {
         if (next.x !== null && next.z !== null) {
-          ent.group.position.set(Number(next.x), Number(next.y_offset) || 0, Number(next.z))
+          const dx = Number(next.x)
+          const dz = Number(next.z)
+          if (Number.isFinite(dx) && Number.isFinite(dz)) {
+            ent.group.position.set(dx, this.finite(next.y_offset, 0), dz)
+          }
         }
-        ent.group.rotation.y = Number(next.rot_y) || 0
-        ent.group.scale.setScalar(Number(next.scale) || 1)
+        ent.group.rotation.y = this.finite(next.rot_y, 0)
+        ent.group.scale.setScalar(this.clampScale(next.scale))
         ent.row = { ...next }
       }
     }
@@ -859,19 +931,23 @@ export class CastleSceneController {
     for (const row of snapshot.lanterns) {
       const existing = this.lanterns.get(row.id)
       if (!existing || existing.dying) {
+        // Release PointLight slot and remove/dispose dying mesh before replacing (prevents undo slot leak!)
+        if (existing?.dying) {
+          this.removeLanternEntity(row.id, true)
+        }
         const created = this.createLanternEntity(row, animate)
-        if (created && animate) this.assignLightSlot(created, true)
+        if (created && animate && row.active) this.assignLightSlot(created, true)
       } else {
         const moved =
           existing.row.building_id !== row.building_id ||
           existing.row.island_id !== row.island_id ||
           existing.row.x !== row.x ||
           existing.row.z !== row.z ||
-          (row.building_id !== null && rebuiltBuildings.has(row.building_id))
+          (row.building_id !== null && (rebuiltBuildings.has(row.building_id) || movedBuildings.has(row.building_id)))
         if (moved) {
           this.removeLanternEntity(row.id, true)
           const created = this.createLanternEntity(row, animate)
-          if (created && animate) this.assignLightSlot(created, true)
+          if (created && animate && row.active) this.assignLightSlot(created, true)
         } else {
           if (existing.row.color !== row.color) {
             const to = new THREE.Color(lightColor(row.color).hex)
@@ -885,7 +961,13 @@ export class CastleSceneController {
             }
           }
           existing.row = { ...row }
-          if (animate) this.assignLightSlot(existing, true)
+          if (!row.active && existing.lightSlot) {
+            existing.lightSlot.owner = null
+            existing.lightSlot.light.intensity = 0
+            existing.lightSlot = null
+          } else if (animate && row.active) {
+            this.assignLightSlot(existing, true)
+          }
         }
       }
     }
@@ -898,7 +980,14 @@ export class CastleSceneController {
     const nextRoutes = new Map(snapshot.routes.map((r) => [r.id, r]))
     for (const [id, R] of [...this.routes]) {
       const next = nextRoutes.get(id)
-      if (!next || next.from_island_id !== R.row.from_island_id || next.to_island_id !== R.row.to_island_id) {
+      const fromIsl = next ? this.islands.get(next.from_island_id) : undefined
+      const toIsl = next ? this.islands.get(next.to_island_id) : undefined
+      const endpointMoved =
+        !fromIsl ||
+        !toIsl ||
+        this.islandEndpointKey(fromIsl) !== R.fromKey ||
+        this.islandEndpointKey(toIsl) !== R.toKey
+      if (!next || next.from_island_id !== R.row.from_island_id || next.to_island_id !== R.row.to_island_id || endpointMoved) {
         this.singleRoot.remove(R.dots)
         R.dots.geometry.dispose()
         ;(R.dots.material as THREE.Material).dispose()
@@ -936,8 +1025,9 @@ export class CastleSceneController {
 
       let maxExtent = 7.5
       for (const isl of list) {
-        const dist = Math.hypot(isl.group.position.x - cx, isl.group.position.z - cz) + (Number(isl.row.radius) || 5.2)
-        if (dist > maxExtent) maxExtent = dist
+        const rad = Math.max(2, Math.min(12, this.finite(isl.row.radius, 5.2)))
+        const dist = Math.hypot(isl.group.position.x - cx, isl.group.position.z - cz) + rad
+        if (Number.isFinite(dist) && dist > maxExtent) maxExtent = dist
       }
       this.worldCenter.set(cx, cy, cz)
       this.worldSpread = maxExtent
@@ -971,6 +1061,7 @@ export class CastleSceneController {
     for (const [did, d] of [...this.decorations]) if (d.islandId === id) this.removeDecorationEntity(did, false)
     for (const [lid, l] of [...this.lanterns]) if (l.island === ent.group) this.removeLanternEntity(lid, true)
     this.singleRoot.remove(ent.group)
+    disposeObject3D(ent.group, this.disposeOpts())
     this.islands.delete(id)
     const idx = this.pickables.indexOf(ent.proxy)
     if (idx >= 0) this.pickables.splice(idx, 1)
@@ -1015,6 +1106,7 @@ export class CastleSceneController {
   private tweenRoof(buildingId: number, color: string, animate: boolean) {
     const m = this.roofMats.get(buildingId)
     if (!m) return
+    this.roofTweens = this.roofTweens.filter((tw) => tw.m !== m)
     const key = String(color ?? '').trim().toLowerCase()
     if (key === 'crystal' || key === 'aurora_roof' || !animate) {
       this.mats.updateRoofMaterial(m, color)
@@ -1031,13 +1123,23 @@ export class CastleSceneController {
     const isl = this.islands.get(row.island_id)
     if (!isl) return
 
-    this.roofMats.delete(row.id)
+    const oldRoofMat = this.roofMats.get(row.id)
+    if (oldRoofMat) {
+      this.roofTweens = this.roofTweens.filter((tw) => tw.m !== oldRoofMat)
+      this.mats.releaseRoofMaterial(oldRoofMat)
+      oldRoofMat.dispose()
+      this.roofMats.delete(row.id)
+    }
+    const entityFlags: AnimatedFlag[] = []
     const built = buildBuildingMesh(
       row,
       {
         mats: this.mats,
         getRoofMaterial: (id, col) => this.getRoofMat(id, col),
-        registerFlag: (f) => this.flags.push(f),
+        registerFlag: (f) => {
+          this.flags.push(f)
+          entityFlags.push(f)
+        },
         registerAnimator: (fn) => {
           this.animators.add(fn)
           return () => this.animators.delete(fn)
@@ -1051,9 +1153,9 @@ export class CastleSceneController {
     const size = box3.getSize(new THREE.Vector3())
     const center = box3.getCenter(new THREE.Vector3())
 
-    let x = row.x
-    let z = row.z
-    let rotY = Number(row.rot_y) || 0
+    let x = row.x !== null && Number.isFinite(Number(row.x)) ? Number(row.x) : null
+    let z = row.z !== null && Number.isFinite(Number(row.z)) ? Number(row.z) : null
+    let rotY = this.finite(row.rot_y, 0)
     if (x === null || z === null) {
       const spot = this.freePlot(isl, Math.hypot(size.x, size.z) * 0.45)
       x = spot.x
@@ -1061,9 +1163,9 @@ export class CastleSceneController {
       if (!rotY) rotY = spot.d > 0.3 ? Math.atan2(x, z) : 0
     }
 
-    g.position.set(Number(x), 0, Number(z))
+    g.position.set(x, 0, z)
     g.rotation.y = rotY
-    g.scale.setScalar(animate ? 0.01 : Number(row.scale) || 1)
+    g.scale.setScalar(animate ? 0.01 : this.clampScale(row.scale))
     isl.group.add(g)
 
     const slots: THREE.Object3D[] = []
@@ -1093,6 +1195,7 @@ export class CastleSceneController {
       slots,
       windows: [],
       winBatch: null,
+      flags: entityFlags,
       cleanupAnimators: built.cleanupAnimators,
       size,
       spawn: animate ? 0 : 1,
@@ -1151,9 +1254,20 @@ export class CastleSceneController {
       this.burst(ent.group.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 1.2, 0)), 'dissolve')
     }
     ent.cleanupAnimators.forEach((fn) => fn())
+    if (ent.flags.length > 0) {
+      const flagSet = new Set(ent.flags)
+      this.flags = this.flags.filter((f) => !flagSet.has(f))
+    }
     ent.islandGroup.remove(ent.group)
+    const rMat = this.roofMats.get(id)
+    if (rMat) {
+      this.roofTweens = this.roofTweens.filter((tw) => tw.m !== rMat)
+      this.mats.releaseRoofMaterial(rMat)
+      rMat.dispose()
+      this.roofMats.delete(id)
+    }
+    disposeObject3D(ent.group, this.disposeOpts())
     this.buildings.delete(id)
-    this.roofMats.delete(id)
     const pIdx = this.pickables.indexOf(ent.proxy)
     if (pIdx >= 0) this.pickables.splice(pIdx, 1)
     if (ent.winBatch) {
@@ -1178,10 +1292,10 @@ export class CastleSceneController {
     const g = built.group
     const catalog = findCatalogItem('decoration', row.kind)
 
-    let x = row.x
-    let z = row.z
-    let rotY = Number(row.rot_y) || 0
-    let yOffset = Number(row.y_offset) || 0
+    let x = row.x !== null && Number.isFinite(Number(row.x)) ? Number(row.x) : null
+    let z = row.z !== null && Number.isFinite(Number(row.z)) ? Number(row.z) : null
+    let rotY = this.finite(row.rot_y, 0)
+    let yOffset = this.finite(row.y_offset, 0)
     if (x === null || z === null) {
       if (catalog?.edgeSnap) {
         const a = (row.id * 2.1) % (Math.PI * 2)
@@ -1200,9 +1314,9 @@ export class CastleSceneController {
       }
     }
 
-    g.position.set(Number(x), yOffset, Number(z))
+    g.position.set(x, yOffset, z)
     g.rotation.y = rotY
-    g.scale.setScalar(animate ? 0.01 : Number(row.scale) || 1)
+    g.scale.setScalar(animate ? 0.01 : this.clampScale(row.scale))
     isl.group.add(g)
 
     let anchor: THREE.Object3D = g
@@ -1244,6 +1358,7 @@ export class CastleSceneController {
     }
     ent.cleanupAnimators.forEach((fn) => fn())
     ent.islandGroup.remove(ent.group)
+    disposeObject3D(ent.group, this.disposeOpts())
     this.decorations.delete(id)
     const pIdx = this.pickables.indexOf(ent.proxy)
     if (pIdx >= 0) this.pickables.splice(pIdx, 1)
@@ -1259,8 +1374,9 @@ export class CastleSceneController {
     if (!iEnt) return null
 
     // Free-placed post lantern on island
-    if (!bEnt && row.x !== null && row.z !== null) {
+    if (!bEnt && row.x !== null && row.z !== null && Number.isFinite(Number(row.x)) && Number.isFinite(Number(row.z))) {
       const o = new THREE.Object3D()
+      o.userData.tempSlot = true
       o.position.set(Number(row.x), 1.18, Number(row.z))
       iEnt.group.add(o)
       return { island: iEnt.group, slot: o, style: 'post' }
@@ -1282,6 +1398,7 @@ export class CastleSceneController {
     const base = bEnt ? bEnt.group.position : new THREE.Vector3()
     const a = row.id * 2.39996
     const o = new THREE.Object3D()
+    o.userData.tempSlot = true
     o.position.set(base.x + Math.cos(a) * 2.0, 1.18, base.z + Math.sin(a) * 2.0)
     iEnt.group.add(o)
     return { island: iEnt.group, slot: o, style: 'post' }
@@ -1337,6 +1454,20 @@ export class CastleSceneController {
     return L
   }
 
+  private finalizeLanternRemoval(L: DataLanternEntity) {
+    L.island.remove(L.group)
+    if (L.slot.userData.tempSlot) {
+      L.slot.parent?.remove(L.slot)
+    }
+    disposeObject3D(L.group, this.disposeOpts())
+    if (L.lightSlot) {
+      L.lightSlot.owner = null
+      L.lightSlot.light.intensity = 0
+      L.lightSlot = null
+    }
+    this.lanterns.delete(L.id)
+  }
+
   private removeLanternEntity(id: number, immediate = false) {
     const L = this.lanterns.get(id)
     if (!L) return
@@ -1345,12 +1476,7 @@ export class CastleSceneController {
     if (pIdx >= 0) this.pickables.splice(pIdx, 1)
 
     if (immediate) {
-      L.island.remove(L.group)
-      if (L.lightSlot) {
-        L.lightSlot.owner = null
-        L.lightSlot.light.intensity = 0
-      }
-      this.lanterns.delete(id)
+      this.finalizeLanternRemoval(L)
       return
     }
     L.dying = true
@@ -1370,15 +1496,21 @@ export class CastleSceneController {
     }
   }
 
+  private islandEndpointKey(isl: IslandEntity): string {
+    return `${isl.group.position.x.toFixed(2)},${isl.baseY.toFixed(2)},${isl.group.position.z.toFixed(2)},${this.finite(isl.row.radius, 5).toFixed(2)}`
+  }
+
   private createRouteEntity(row: RouteRow) {
     const from = this.islands.get(row.from_island_id)
     const to = this.islands.get(row.to_island_id)
     if (!from || !to) return
-    const a = from.group.position.clone().add(new THREE.Vector3(0, 1.2, 0))
-    const b = to.group.position.clone().add(new THREE.Vector3(0, 1.2, 0))
-    const dir = b.clone().sub(a).setY(0).normalize()
-    const ra = (Number(from.row.radius) || 5) * 0.8
-    const rb = (Number(to.row.radius) || 5) * 0.8
+    const a = new THREE.Vector3(from.group.position.x, from.baseY + 1.2, from.group.position.z)
+    const b = new THREE.Vector3(to.group.position.x, to.baseY + 1.2, to.group.position.z)
+    const dir = b.clone().sub(a).setY(0)
+    if (dir.lengthSq() < 1e-6) dir.set(1, 0, 0)
+    else dir.normalize()
+    const ra = this.finite(from.row.radius, 5) * 0.8
+    const rb = this.finite(to.row.radius, 5) * 0.8
     const p0 = a.clone().addScaledVector(dir, ra)
     const p2 = b.clone().addScaledVector(dir, -rb)
     const mid = p0.clone().lerp(p2, 0.5)
@@ -1397,7 +1529,14 @@ export class CastleSceneController {
       }),
     )
     this.singleRoot.add(dots)
-    this.routes.set(row.id, { id: row.id, row: { ...row }, dots, anchor: curve.getPoint(0.5) })
+    this.routes.set(row.id, {
+      id: row.id,
+      row: { ...row },
+      dots,
+      anchor: curve.getPoint(0.5),
+      fromKey: this.islandEndpointKey(from),
+      toKey: this.islandEndpointKey(to),
+    })
   }
 
   // ==================== PHASE 2: SHARED SKY & CLOUD DUEL MODES ====================
@@ -1439,7 +1578,7 @@ export class CastleSceneController {
       if (p.id === selfId) continue
       const emote =
         p.lastEmote && Date.now() - p.lastEmote.ts < 4000
-          ? ` ${EMOTE_ICONS[p.lastEmote.icon] ?? this.esc(p.lastEmote.icon)}`
+          ? ` ${Object.prototype.hasOwnProperty.call(EMOTE_ICONS, p.lastEmote.icon) ? EMOTE_ICONS[p.lastEmote.icon] : this.esc(p.lastEmote.icon)}`
           : ''
       const pid = p.id
       this.setLabel(
@@ -1476,6 +1615,7 @@ export class CastleSceneController {
   setChampionCrown(rank: number | null | undefined) {
     if (this.championCrown) {
       this.singleRoot.remove(this.championCrown)
+      disposeObject3D(this.championCrown, this.disposeOpts())
       this.championCrown = null
     }
     if (!rank || rank < 1 || rank > 3) return
@@ -1600,7 +1740,7 @@ export class CastleSceneController {
     this.clearLabels('viz:')
     for (const o of this.vizObjs) {
       o.parent?.remove(o)
-      if ((o as THREE.Mesh).geometry) (o as THREE.Mesh).geometry.dispose()
+      disposeObject3D(o, this.disposeOpts())
     }
     this.vizObjs = []
     this.vizUpdaters = []
@@ -1828,6 +1968,14 @@ export class CastleSceneController {
       t += dt
       ring.scale.setScalar(1 + t * 20)
       ;(ring.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.max(0, 1 - t / 2.2)
+      if (t >= 2.2) {
+        ring.parent?.remove(ring)
+        disposeObject3D(ring, this.disposeOpts())
+        const idx = this.vizObjs.indexOf(ring)
+        if (idx >= 0) this.vizObjs.splice(idx, 1)
+        return false
+      }
+      return true
     })
   }
 
@@ -2008,6 +2156,7 @@ export class CastleSceneController {
   }
 
   setDrawerOffset(open: boolean) {
+    this.drawerOpen = open
     this.viewShift = open && window.innerWidth > 900 ? -window.innerWidth * 0.11 : 0
   }
 
@@ -2018,17 +2167,21 @@ export class CastleSceneController {
   capturePostcard(opts: PostcardOptions): string {
     const prevRing = this.selectionRing.visible
     this.selectionRing.visible = false
-    const url = renderPostcardDataUrl(this.canvas, () => this.composer.render(), opts)
-    this.selectionRing.visible = prevRing
-    return url
+    try {
+      return renderPostcardDataUrl(this.canvas, () => this.composer.render(), opts)
+    } finally {
+      this.selectionRing.visible = prevRing
+    }
   }
 
   captureThumbnail(): string {
     const prevRing = this.selectionRing.visible
     this.selectionRing.visible = false
-    const url = renderThumbnailDataUrl(this.canvas, () => this.composer.render())
-    this.selectionRing.visible = prevRing
-    return url
+    try {
+      return renderThumbnailDataUrl(this.canvas, () => this.composer.render())
+    } finally {
+      this.selectionRing.visible = prevRing
+    }
   }
 
   async recordAutoReel(durationSec = 8, onProgress?: (ratio: number) => void): Promise<Blob> {
@@ -2116,6 +2269,7 @@ export class CastleSceneController {
   private updateLabels() {
     const w = window.innerWidth
     const h = window.innerHeight
+    if (w <= 0 || h <= 0) return
     for (const L of this.labels.values()) {
       const p = L.get(this.tmpVec)
       if (!p) {
@@ -2217,7 +2371,7 @@ export class CastleSceneController {
 
     const curShift = this.camera.view?.offsetX ?? 0
     const nextShift = curShift + (this.viewShift - curShift) * Math.min(1, dt * 4)
-    if (Math.abs(nextShift) > 0.5) {
+    if (Math.abs(nextShift) > 0.5 && window.innerWidth > 0 && window.innerHeight > 0) {
       this.camera.setViewOffset(window.innerWidth, window.innerHeight, nextShift, 0, window.innerWidth, window.innerHeight)
     } else if (this.camera.view) {
       this.camera.clearViewOffset()
@@ -2252,14 +2406,14 @@ export class CastleSceneController {
     for (const b of this.buildings.values()) {
       if (b.spawn < 1) {
         b.spawn = Math.min(1, b.spawn + dt / 0.9)
-        const targetScale = Number(b.row.scale) || 1
+        const targetScale = this.clampScale(b.row.scale)
         b.group.scale.setScalar(Math.max(0.01, targetScale * ease(b.spawn)))
       }
     }
     for (const d of this.decorations.values()) {
       if (d.spawn < 1) {
         d.spawn = Math.min(1, d.spawn + dt / 0.85)
-        const targetScale = Number(d.row.scale) || 1
+        const targetScale = this.clampScale(d.row.scale)
         d.group.scale.setScalar(Math.max(0.01, targetScale * ease(d.spawn)))
       }
     }
@@ -2304,7 +2458,7 @@ export class CastleSceneController {
 
     // Data lanterns
     for (const L of [...this.lanterns.values()]) {
-      const want = L.row.active ? Math.max(0, Math.min(1, Number(L.row.brightness) || 0)) : 0
+      const want = L.row.active ? Math.max(0, Math.min(1, this.finite(L.row.brightness, 0))) : 0
       const fl = 1 + 0.05 * Math.sin(this.elapsed * 8.3 + L.phase) + 0.035 * Math.sin(this.elapsed * 13.1 + L.phase * 2)
       if (L.dying) {
         L.dieT += dt
@@ -2314,12 +2468,7 @@ export class CastleSceneController {
         }
         L.group.scale.setScalar(Math.max(0.001, LANTERN_SIZE * (1 - L.dieT / 1.0)))
         if (L.dieT > 1.05) {
-          L.island.remove(L.group)
-          if (L.lightSlot) {
-            L.lightSlot.owner = null
-            L.lightSlot.light.intensity = 0
-          }
-          this.lanterns.delete(L.id)
+          this.finalizeLanternRemoval(L)
           continue
         }
       } else {
@@ -2342,9 +2491,13 @@ export class CastleSceneController {
       L.halo.material.opacity = Math.min(0.95, v * 0.8)
       L.halo.scale.setScalar(0.75 + v * 1.25)
       if (L.lightSlot) {
-        L.group.getWorldPosition(L.lightSlot.light.position)
-        L.lightSlot.light.color.copy(L.col)
-        L.lightSlot.light.intensity = v * 6.5
+        if (this.singleRoot.visible) {
+          L.group.getWorldPosition(L.lightSlot.light.position)
+          L.lightSlot.light.color.copy(L.col)
+          L.lightSlot.light.intensity = v * 6.5
+        } else {
+          L.lightSlot.light.intensity = 0
+        }
       }
     }
 
@@ -2376,7 +2529,10 @@ export class CastleSceneController {
     }
 
     // SQL Viz updaters & selection ring pulse
-    for (const u of this.vizUpdaters) u(dt, this.elapsed)
+    for (let i = this.vizUpdaters.length - 1; i >= 0; i--) {
+      const keep = this.vizUpdaters[i](dt, this.elapsed)
+      if (keep === false) this.vizUpdaters.splice(i, 1)
+    }
     if (this.selectionRing.visible) {
       ;(this.selectionRing.material as THREE.MeshBasicMaterial).opacity = 0.65 + Math.sin(this.elapsed * 4) * 0.25
     }
@@ -2419,8 +2575,59 @@ export class CastleSceneController {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     this.canvas.removeEventListener('pointerup', this.onPointerUp)
     this.canvas.removeEventListener('contextmenu', this.onContextMenu)
+
+    this.cancelPlacement(false)
+    this.clearSqlViz()
     this.clearLabels()
+    this.setChampionCrown(null)
+
+    for (const id of [...this.islands.keys()]) this.removeIslandEntity(id)
+    for (const id of [...this.buildings.keys()]) this.removeBuildingEntity(id, false)
+    for (const id of [...this.decorations.keys()]) this.removeDecorationEntity(id, false)
+    for (const id of [...this.lanterns.keys()]) this.removeLanternEntity(id, true)
+    for (const R of this.routes.values()) {
+      this.singleRoot.remove(R.dots)
+      R.dots.geometry.dispose()
+      ;(R.dots.material as THREE.Material).dispose()
+    }
+    this.routes.clear()
+    for (const B of this.bursts) {
+      this.scene.remove(B.p)
+      B.p.geometry.dispose()
+      ;(B.p.material as THREE.Material).dispose()
+    }
+    this.bursts.length = 0
+    for (const m of this.roofMats.values()) {
+      this.mats.releaseRoofMaterial(m)
+      m.dispose()
+    }
+    this.roofMats.clear()
+    this.roofTweens.length = 0
+    this.flags.length = 0
+    this.animators.clear()
+    this.pickables.length = 0
+    this.winBatches.length = 0
+    this.slotUse.clear()
+
+    this.scene.remove(this.motes)
+    this.motes.geometry.dispose()
+    ;(this.motes.material as THREE.Material).dispose()
+    this.singleRoot.remove(this.selectionRing)
+    this.selectionRing.geometry.dispose()
+    ;(this.selectionRing.material as THREE.Material).dispose()
+    for (const slot of this.lightPool) {
+      slot.light.parent?.remove(slot.light)
+      slot.owner = null
+    }
+    this.lightPool.length = 0
+
+    this.guestLanterns.dispose()
+    this.sharedSky.dispose()
+    this.duelScene.dispose()
+    this.blitzScene.dispose()
     this.weather.dispose()
+    this.bloom.dispose()
+    this.composer.dispose()
     this.mats.dispose()
     this.TEX.dispose()
     this.controls.dispose()

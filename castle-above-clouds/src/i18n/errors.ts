@@ -18,24 +18,43 @@ const KNOWN: { match: RegExp; key: TKey }[] = [
   { match: /exceeds contest budget|at least 1 building/i, key: 'err.contestBudget' },
   { match: /world must be public/i, key: 'err.worldMustBePublic' },
   { match: /not enough astral gems/i, key: 'err.notEnoughGems' },
+  { match: /maximum world slots?(?: limit)? reached/i, key: 'err.maxWorldSlots' },
   { match: /world slot limit reached/i, key: 'err.worldSlotLimit' },
   { match: /already redeemed/i, key: 'err.promoAlreadyRedeemed' },
+  { match: /too many promo code attempts/i, key: 'err.promoRateLimit' },
   { match: /promo code/i, key: 'err.promoInvalid' },
   { match: /insufficient season xp|not enough season xp/i, key: 'err.seasonXpLow' },
+  { match: /reward already claimed/i, key: 'err.rewardClaimed' },
+  { match: /premium season pass required/i, key: 'err.premiumPassRequired' },
   { match: /own blueprint/i, key: 'err.ownBlueprint' },
+  { match: /blueprint already purchased/i, key: 'err.blueprintPurchased' },
+  { match: /blueprint price(?: has)? changed/i, key: 'err.blueprintPriceChanged' },
+  { match: /too many lanterns/i, key: 'err.lanternRateLimit' },
+  { match: /contest already finalis/i, key: 'err.contestFinalised' },
+  { match: /account is frozen/i, key: 'err.accountFrozen' },
+  { match: /permanently deleted/i, key: 'err.accountDeleted' },
   { match: /daily report limit/i, key: 'err.reportLimit' },
   { match: /ai_credits_exhausted/i, key: 'err.aiCreditsOut' },
   { match: /rate_limited|magic wand quota|too many magic wand/i, key: 'err.wandRateLimit' },
   { match: /failed to fetch|networkerror|network request failed/i, key: 'err.network' },
 ]
 
+function extractErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const m = (err as { message?: unknown }).message
+    if (typeof m === 'string') return m
+  }
+  return String(err ?? '')
+}
+
 export function friendlyErrorKey(err: unknown): TKey | null {
-  const msg = err instanceof Error ? err.message : String(err ?? '')
+  const msg = extractErrorMessage(err)
   return KNOWN.find((k) => k.match.test(msg))?.key ?? null
 }
 
 export function friendlyError(err: unknown, t: TFn): string {
   const key = friendlyErrorKey(err)
   if (key) return t(key)
-  return err instanceof Error ? err.message : String(err)
+  return extractErrorMessage(err)
 }

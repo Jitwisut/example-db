@@ -21,16 +21,23 @@ export function renderPostcardDataUrl(
 ): string {
   renderNow()
 
+  const sw = sourceCanvas.width
+  const sh = sourceCanvas.height
+  if (sw <= 0 || sh <= 0) {
+    throw new Error('Canvas is not ready for capture')
+  }
+
   const W = opts.aspect === '9:16' ? 1080 : 1920
   const H = opts.aspect === '9:16' ? 1920 : 1080
   const out = document.createElement('canvas')
   out.width = W
   out.height = H
-  const g = out.getContext('2d')!
+  const g = out.getContext('2d')
+  if (!g) {
+    throw new Error('2D canvas context unavailable')
+  }
 
   // Center-crop source canvas onto target aspect ratio
-  const sw = sourceCanvas.width
-  const sh = sourceCanvas.height
   const srcAspect = sw / sh
   const dstAspect = W / H
 
@@ -104,12 +111,18 @@ export function renderThumbnailDataUrl(
   renderNow: () => void,
 ): string {
   renderNow()
+  const sw = sourceCanvas.width
+  const sh = sourceCanvas.height
+  if (sw <= 0 || sh <= 0) {
+    throw new Error('Canvas is not ready for thumbnail capture')
+  }
   const out = document.createElement('canvas')
   out.width = 480
   out.height = 270
-  const g = out.getContext('2d')!
-  const sw = sourceCanvas.width
-  const sh = sourceCanvas.height
+  const g = out.getContext('2d')
+  if (!g) {
+    throw new Error('2D canvas context unavailable')
+  }
   const srcAspect = sw / sh
   const dstAspect = 16 / 9
   let sx = 0
@@ -136,44 +149,119 @@ export function triggerDownload(url: string, filename: string) {
   a.remove()
 }
 
+const REEL_MIME_CANDIDATES = [
+  'video/webm;codecs=vp9',
+  'video/webm;codecs=vp8',
+  'video/webm',
+  'video/mp4;codecs=avc1.42E01E',
+  'video/mp4',
+] as const
+
 export async function recordCanvasReel(
   canvas: HTMLCanvasElement,
   durationMs: number,
   onProgress?: (ratio: number) => void,
 ): Promise<Blob> {
-  if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-    throw new Error('เบราว์เซอร์นี้ไม่รองรับการอัดวิดีโอจาก Canvas (แนะนำ Chrome / Edge / Firefox)')
+  if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+    throw new Error('เบราว์เซอร์นี้ไม่รองรับการอัดวิดีโอจาก Canvas (แนะนำ Chrome / Edge / Firefox / Safari 15+)')
   }
-  const stream = canvas.captureStream(30)
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-    ? 'video/webm;codecs=vp9'
-    : 'video/webm'
+  if (canvas.width <= 0 || canvas.height <= 0) {
+    throw new Error('Canvas ยังไม่พร้อมสำหรับบันทึกวิดีโอ')
+  }
 
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_500_000 })
+  const supportedMime =
+    typeof MediaRecorder.isTypeSupported === 'function'
+      ? REEL_MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate))
+      : undefined
+
+  const stream = canvas.captureStream(30)
+  const stopTracks = () => {
+    stream.getTracks().forEach((t) => {
+      try {
+        t.stop()
+      } catch {
+        // ignore track stop failure
+      }
+    })
+  }
+
+  let recorder: MediaRecorder
+  try {
+    const options: MediaRecorderOptions = supportedMime
+      ? { mimeType: supportedMime, videoBitsPerSecond: 4_500_000 }
+      : { videoBitsPerSecond: 4_500_000 }
+    recorder = new MediaRecorder(stream, options)
+  } catch {
+    try {
+      recorder = new MediaRecorder(stream)
+    } catch {
+      stopTracks()
+      throw new Error('เบราว์เซอร์นี้ไม่รองรับการอัดวิดีโอจาก Canvas')
+    }
+  }
+
   const chunks: BlobPart[] = []
   recorder.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data)
+    if (e.data && e.data.size > 0) chunks.push(e.data)
   }
 
   const started = performance.now()
-  const timer = setInterval(() => {
-    onProgress?.(Math.min(1, (performance.now() - started) / durationMs))
-  }, 100)
+  let timer: ReturnType<typeof setInterval> | null = null
+  let stopTimer: ReturnType<typeof setTimeout> | null = null
+  let settled = false
+
+  const cleanup = () => {
+    if (timer !== null) {
+      clearInterval(timer)
+      timer = null
+    }
+    if (stopTimer !== null) {
+      clearTimeout(stopTimer)
+      stopTimer = null
+    }
+    stopTracks()
+  }
 
   return new Promise<Blob>((resolve, reject) => {
+    timer = setInterval(() => {
+      onProgress?.(Math.min(1, (performance.now() - started) / Math.max(1, durationMs)))
+    }, 100)
+
     recorder.onerror = () => {
-      clearInterval(timer)
+      if (settled) return
+      settled = true
+      cleanup()
       reject(new Error('เกิดข้อผิดพลาดระหว่างอัดวิดีโอ'))
     }
+
     recorder.onstop = () => {
-      clearInterval(timer)
+      if (settled) return
+      settled = true
+      cleanup()
       onProgress?.(1)
-      stream.getTracks().forEach((t) => t.stop())
-      resolve(new Blob(chunks, { type: mimeType }))
+      const finalMime = recorder.mimeType || supportedMime || 'video/webm'
+      resolve(new Blob(chunks, { type: finalMime }))
     }
-    recorder.start(250)
-    setTimeout(() => {
-      if (recorder.state !== 'inactive') recorder.stop()
+
+    try {
+      recorder.start(250)
+    } catch {
+      settled = true
+      cleanup()
+      reject(new Error('ไม่สามารถเริ่มอัดวิดีโอได้บนเบราว์เซอร์นี้'))
+      return
+    }
+
+    stopTimer = setTimeout(() => {
+      if (!settled && recorder.state !== 'inactive') {
+        try {
+          recorder.stop()
+        } catch {
+          settled = true
+          cleanup()
+          reject(new Error('เกิดข้อผิดพลาดระหว่างหยุดอัดวิดีโอ'))
+        }
+      }
     }, durationMs)
   })
 }

@@ -53,6 +53,54 @@ begin
   return jsonb_build_object('stardust', v_prof.stardust, 'unlocked_items', v_prof.unlocked_items);
 end; $$;
 
+create or replace function public.validate_world_unlocks(
+  p_owner_id uuid, p_weather text, p_snapshot jsonb
+) returns void language plpgsql stable security definer set search_path = public as $$
+declare v_unlocked text[]; v_snap_weather text; v_item text; v_locked_key text; v_trigger_sql text; v_match text[]; v_lit_norm text;
+begin
+  select coalesce(unlocked_items, '{}'::text[]) into v_unlocked from public.profiles where id = p_owner_id;
+  v_unlocked := coalesce(v_unlocked, '{}'::text[]);
+  if p_weather is not null then
+    v_locked_key := 'weather:' || lower(trim(p_weather));
+    if exists (select 1 from public.cosmetic_prices where item_key = v_locked_key) and not (v_locked_key = any(v_unlocked)) then
+      raise exception 'Locked cosmetic item: %', v_locked_key;
+    end if;
+  end if;
+  if p_snapshot is null or jsonb_typeof(p_snapshot) <> 'object' then return; end if;
+  v_snap_weather := p_snapshot->'meta'->>'weather';
+  if v_snap_weather is not null then
+    v_locked_key := 'weather:' || lower(trim(v_snap_weather));
+    if exists (select 1 from public.cosmetic_prices where item_key = v_locked_key) and not (v_locked_key = any(v_unlocked)) then
+      raise exception 'Locked cosmetic item: %', v_locked_key;
+    end if;
+  end if;
+  if jsonb_typeof(p_snapshot->'decorations') = 'array' then
+    for v_item in select distinct lower(trim(elem->>'kind')) from jsonb_array_elements(p_snapshot->'decorations') as elem where elem ? 'kind' and elem->>'kind' is not null loop
+      v_locked_key := 'decor:' || v_item;
+      if exists (select 1 from public.cosmetic_prices where item_key = v_locked_key) and not (v_locked_key = any(v_unlocked)) then
+        raise exception 'Locked cosmetic item: %', v_locked_key;
+      end if;
+    end loop;
+  end if;
+  if jsonb_typeof(p_snapshot->'buildings') = 'array' then
+    for v_item in select distinct lower(trim(elem->>'roof_color')) from jsonb_array_elements(p_snapshot->'buildings') as elem where elem ? 'roof_color' and elem->>'roof_color' is not null loop
+      v_locked_key := 'roof:' || v_item;
+      if exists (select 1 from public.cosmetic_prices where item_key = v_locked_key) and not (v_locked_key = any(v_unlocked)) then
+        raise exception 'Locked cosmetic item: %', v_locked_key;
+      end if;
+    end loop;
+  end if;
+  if jsonb_typeof(p_snapshot->'triggers') = 'array' then
+    for v_trigger_sql in select elem->>'sql_action' from jsonb_array_elements(p_snapshot->'triggers') as elem where elem ? 'sql_action' and elem->>'sql_action' is not null loop
+      for v_match in select regexp_matches(v_trigger_sql, '''((?:''''|[^''])*)''', 'g') loop
+        v_lit_norm := lower(trim(replace(v_match[1], '''''', '''')));
+        select cp.item_key into v_locked_key from public.cosmetic_prices cp where lower(cp.item_key) = v_lit_norm or lower(split_part(cp.item_key, ':', 2)) = v_lit_norm limit 1;
+        if v_locked_key is not null and not (v_locked_key = any(v_unlocked)) then raise exception 'Locked cosmetic item: %', v_locked_key; end if;
+      end loop;
+    end loop;
+  end if;
+end; $$;
+
 create or replace function public.guard_world_columns()
 returns trigger language plpgsql set search_path = public as $$
 begin

@@ -275,6 +275,7 @@ export class WeatherSystem {
   readonly fog: THREE.FogExp2
   readonly clouds: { sp: THREE.Sprite; speed: number; baseTint: THREE.Color }[] = []
 
+  private stars: THREE.Points
   private starsMat: THREE.PointsMaterial
   private skyUniforms: {
     top: { value: THREE.Color }
@@ -299,6 +300,7 @@ export class WeatherSystem {
   public currentPreset: WeatherPreset = 'moonlit'
 
   private tmpColor = new THREE.Color()
+  private tmpCloudColor = new THREE.Color()
   private tmpVec = new THREE.Vector3()
   private focusCenter = new THREE.Vector3(0, 0, 0)
 
@@ -388,9 +390,9 @@ export class WeatherSystem {
       fog: false,
       depthWrite: false,
     })
-    const stars = new THREE.Points(starGeo, this.starsMat)
-    stars.renderOrder = -9
-    this.sky.add(stars)
+    this.stars = new THREE.Points(starGeo, this.starsMat)
+    this.stars.renderOrder = -9
+    this.sky.add(this.stars)
 
     // Aurora 3D silk ribbon arc
     this.auroraMat = new THREE.ShaderMaterial({
@@ -673,19 +675,17 @@ export class WeatherSystem {
     this.curSnowGround += (t.snowGround - this.curSnowGround) * k
     this.mats.setSnowFactor(this.curSnowGround)
 
-    // Clouds drift + tint
+    // Clouds drift + tint (reuse scratch Color to avoid 82 allocations per frame)
     const targetCloud = this.tmpColor.set(t.cloudTint)
     for (const c of this.clouds) {
       c.sp.position.x += c.speed * dt * 0.65 * this.windSpeed
       if (c.sp.position.x > 150) c.sp.position.x = -150
-      c.sp.material.color.lerp(
-        new THREE.Color(
-          targetCloud.r * c.baseTint.r,
-          targetCloud.g * c.baseTint.g,
-          targetCloud.b * c.baseTint.b,
-        ),
-        k * 0.5,
+      this.tmpCloudColor.setRGB(
+        targetCloud.r * c.baseTint.r,
+        targetCloud.g * c.baseTint.g,
+        targetCloud.b * c.baseTint.b,
       )
+      c.sp.material.color.lerp(this.tmpCloudColor, k * 0.5)
     }
 
     // Rain animation + lightning flashes in storm mode
@@ -738,13 +738,28 @@ export class WeatherSystem {
   }
 
   dispose() {
+    this.scene.remove(this.sky, this.moon, this.moonHalo, this.eclipseCorona, this.rainPoints, this.snowPoints)
+    this.scene.remove(this.keyLight, this.keyLight.target, this.hemiLight, this.fillLight, this.lightningLight)
     this.sky.geometry.dispose()
     ;(this.sky.material as THREE.Material).dispose()
+    this.stars.geometry.dispose()
+    this.starsMat.dispose()
     this.auroraMesh.geometry.dispose()
     this.auroraMat.dispose()
+    this.moon.geometry.dispose()
+    ;(this.moon.material as THREE.Material).dispose()
+    this.moonHalo.material.dispose()
+    this.eclipseCorona.geometry.dispose()
+    this.eclipseCoronaMat.dispose()
+    for (const c of this.clouds) {
+      this.scene.remove(c.sp)
+      c.sp.material.dispose()
+    }
+    this.clouds.length = 0
     this.rainPoints.geometry.dispose()
     this.rainMat.dispose()
     this.snowPoints.geometry.dispose()
     this.snowMat.dispose()
+    this.keyLight.shadow.map?.dispose()
   }
 }

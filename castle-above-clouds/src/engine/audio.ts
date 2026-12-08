@@ -16,6 +16,7 @@ export class ProceduralAudioEngine {
   private rainFilter: BiquadFilterNode | null = null
   private rainGain: GainNode | null = null
   private padGain: GainNode | null = null
+  private noiseBuf: AudioBuffer | null = null
   private thunderTimer: ReturnType<typeof setInterval> | null = null
   private weather: WeatherPreset = 'moonlit'
   private muted = false
@@ -36,6 +37,10 @@ export class ProceduralAudioEngine {
     return this.muted
   }
 
+  isRunning(): boolean {
+    return Boolean(this.ctx && this.ctx.state === 'running')
+  }
+
   setMuted(nextMuted: boolean) {
     this.muted = nextMuted
     try {
@@ -51,6 +56,7 @@ export class ProceduralAudioEngine {
     if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime
       this.masterGain.gain.cancelScheduledValues(now)
+      this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now)
       this.masterGain.gain.linearRampToValueAtTime(nextMuted ? 0 : 0.32, now + 0.2)
     }
   }
@@ -61,20 +67,40 @@ export class ProceduralAudioEngine {
   }
 
   /** Must be called from a user interaction event so browsers allow AudioContext playback */
-  unlock() {
-    if (typeof window === 'undefined') return
+  unlock(): boolean {
+    if (typeof window === 'undefined') return false
     const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!Ctor) return
+    if (!Ctor) return false
 
     if (!this.ctx) {
-      this.ctx = new Ctor()
-      this.setupAmbientGraph(this.ctx)
+      try {
+        this.ctx = new Ctor()
+        this.setupAmbientGraph(this.ctx)
+      } catch {
+        this.ctx = null
+        return false
+      }
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume()
+    if (this.ctx.state === 'running') {
+      this.started = true
+      this.applyWeatherMix()
+      return true
     }
-    this.started = true
-    this.applyWeatherMix()
+    if (this.ctx.state !== 'closed') {
+      const ctxRef = this.ctx
+      void ctxRef
+        .resume()
+        .then(() => {
+          if (this.ctx === ctxRef && ctxRef.state === 'running') {
+            this.started = true
+            this.applyWeatherMix()
+          }
+        })
+        .catch(() => {
+          // Autoplay or iOS interruption — keep retrying on the next user gesture
+        })
+    }
+    return false
   }
 
   private createNoiseBuffer(ctx: AudioContext, seconds = 3): AudioBuffer {
@@ -100,6 +126,7 @@ export class ProceduralAudioEngine {
     this.masterGain.connect(ctx.destination)
 
     const noiseBuf = this.createNoiseBuffer(ctx, 4)
+    this.noiseBuf = noiseBuf
 
     // 1. Mountain Breeze Layer
     const windSrc = ctx.createBufferSource()
@@ -163,6 +190,7 @@ export class ProceduralAudioEngine {
     const now = this.ctx.currentTime
     const ramp = (param: AudioParam, target: number, dur = 1.2) => {
       param.cancelScheduledValues(now)
+      param.setValueAtTime(param.value, now)
       param.linearRampToValueAtTime(target, now + dur)
     }
 
@@ -201,7 +229,7 @@ export class ProceduralAudioEngine {
     opts: { type?: OscillatorType; gain?: number; delay?: number; slideTo?: number } = {},
   ) {
     if (this.muted) return
-    if (!this.started) this.unlock()
+    if (!this.started || this.ctx?.state !== 'running') this.unlock()
     if (!this.ctx || !this.masterGain || this.ctx.state !== 'running') return
 
     const now = this.ctx.currentTime + (opts.delay ?? 0)
@@ -222,10 +250,10 @@ export class ProceduralAudioEngine {
   }
 
   private playThunderRumble() {
-    if (!this.ctx || !this.masterGain || this.muted) return
+    if (!this.ctx || !this.masterGain || !this.noiseBuf || this.muted) return
     const now = this.ctx.currentTime
     const src = this.ctx.createBufferSource()
-    src.buffer = this.createNoiseBuffer(this.ctx, 2.6)
+    src.buffer = this.noiseBuf
     const filter = this.ctx.createBiquadFilter()
     filter.type = 'lowpass'
     filter.frequency.setValueAtTime(115, now)
@@ -235,8 +263,8 @@ export class ProceduralAudioEngine {
     g.gain.linearRampToValueAtTime(0.32, now + 0.18)
     g.gain.exponentialRampToValueAtTime(0.001, now + 2.5)
     src.connect(filter).connect(g).connect(this.masterGain)
-    src.start(now)
-    src.stop(now + 2.55)
+    const maxOffset = Math.max(0, this.noiseBuf.duration - 2.6)
+    src.start(now, Math.random() * maxOffset, 2.55)
   }
 
   playPlace() {
@@ -282,9 +310,18 @@ export class ProceduralAudioEngine {
       clearInterval(this.thunderTimer)
       this.thunderTimer = null
     }
+    this.started = false
+    this.noiseBuf = null
+    this.masterGain = null
+    this.windFilter = null
+    this.windGain = null
+    this.rainFilter = null
+    this.rainGain = null
+    this.padGain = null
     if (this.ctx) {
-      void this.ctx.close()
+      const ctxRef = this.ctx
       this.ctx = null
+      void ctxRef.close().catch(() => {})
     }
   }
 }

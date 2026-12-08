@@ -1,5 +1,6 @@
 import { MAPPED_TABLES } from './schema'
 import type { MappedTable } from './types'
+import { splitSqlStatements } from './validator'
 
 const MAPPED = new Set<string>(MAPPED_TABLES)
 const AGG = /\b(count|sum|avg|min|max|total|group_concat)\s*\(/i
@@ -81,19 +82,27 @@ export function splitTop(text: string): string[] {
   let depth = 0
   let cur = ''
   let q: string | null = null
-  for (const ch of text) {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
     if (q) {
       cur += ch
-      if (ch === q) q = null
+      if (ch === q) {
+        if (text[i + 1] === q) {
+          cur += text[i + 1]
+          i++
+        } else {
+          q = null
+        }
+      }
       continue
     }
-    if (ch === "'" || ch === '"') {
+    if (ch === "'" || ch === '"' || ch === '`') {
       q = ch
       cur += ch
       continue
     }
     if (ch === '(') depth++
-    else if (ch === ')') depth--
+    else if (ch === ')') depth = Math.max(0, depth - 1)
     if (ch === ',' && !depth) {
       out.push(cur.trim())
       cur = ''
@@ -111,9 +120,9 @@ const shiftOrderBy = (terms: string[], shift: number): string[] =>
 export function planQuery(sql: string): QueryPlan {
   const s = cleanSQL(sql)
   if (!s) return { kind: 'empty' }
-  if (s.replace(/'(?:[^']|'')*'/g, '').includes(';')) return { kind: 'multi' }
+  if (splitSqlStatements(sql).length > 1) return { kind: 'multi' }
 
-  const mut = s.match(/^(insert(?:\s+or\s+\w+)?\s+into|update|delete\s+from)\s+(\w+)/i)
+  const mut = s.match(/^(insert(?:\s+or\s+\w+)?\s+into|replace\s+into|update(?:\s+or\s+\w+)?|delete\s+from)\s+(\w+)/i)
   if (mut) {
     return { kind: 'mutation', verb: mut[1].split(' ')[0].toLowerCase(), table: mut[2].toLowerCase() }
   }
