@@ -204,9 +204,10 @@ export function renderCatalogThumbnail(item: CatalogItem, colorOverride?: string
     rt.stage.add(grp)
     rt.stage.updateWorldMatrix(true, true)
 
-    // Compute tight bounding box (ignoring invisible helper/anchor markers)
+    // Compute tight bounding box (ignoring invisible helper/anchor markers & huge sky beams)
     const box = new THREE.Box3()
     grp.traverse((obj) => {
+      if (obj.userData?.ignoreThumbBounds) return
       const m = obj as THREE.Mesh
       if ((m.isMesh || (obj as THREE.Points).isPoints) && obj.visible) {
         box.expandByObject(obj)

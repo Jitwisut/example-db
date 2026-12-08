@@ -963,6 +963,704 @@ export function buildDecorationMesh(row: DecorationRow, ctx: DecorationBuildCont
       finR.rotation.z = -Math.sin(elapsed * 1.6 + row.id) * 0.18
     })
     marker(g, 'anchor', 0, 2.5, 0)
+  } else if (kind === 'willow_tree') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#5ca36f'
+    const frondMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.78 })
+    const trunk = cyl(0.14, 0.24, 1.9, mats.woodDark, 0, 0.95, 0, 10)
+    trunk.rotation.z = 0.08
+    g.add(trunk)
+    const crown = mesh(new THREE.IcosahedronGeometry(0.95, 4), frondMat, !ctx.isGhost, true)
+    crown.position.set(0.08, 2.25, 0)
+    crown.scale.set(1.3, 0.78, 1.3)
+    g.add(crown)
+    const fronds: { mesh: THREE.Mesh; a: number; r: number }[] = []
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const r = 0.75 + (i % 2) * 0.36
+      const len = 1.45 + (i % 3) * 0.3
+      const fGeo = new THREE.CylinderGeometry(0.045, 0.02, len, 6)
+      fGeo.translate(0, -len / 2, 0)
+      const f = mesh(fGeo, frondMat, false, false)
+      f.position.set(0.08 + Math.cos(a) * r, 2.18, Math.sin(a) * r)
+      g.add(f)
+      fronds.push({ mesh: f, a, r })
+    }
+    addAnim((_dt, elapsed, wind) => {
+      for (let i = 0; i < fronds.length; i++) {
+        const f = fronds[i]
+        f.mesh.rotation.z = Math.sin(elapsed * 1.8 + i * 0.65) * 0.14 * Math.max(0.7, wind * 0.8)
+        f.mesh.rotation.x = Math.cos(elapsed * 1.5 + i * 0.5) * 0.09 * Math.max(0.7, wind * 0.8)
+      }
+    })
+    marker(g, 'anchor', 0, 3.1, 0)
+  } else if (kind === 'autumn_tree') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#e87a2e'
+    const leafMat1 = new THREE.MeshStandardMaterial({ color: col, roughness: 0.75 })
+    const leafMat2 = new THREE.MeshStandardMaterial({ color: '#c83c2b', roughness: 0.78 })
+    g.add(cyl(0.11, 0.19, 1.65, mats.woodDark, 0, 0.82, 0, 8))
+    const puffs: [number, number, number, number, boolean][] = [
+      [0, 2.35, 0, 0.9, true],
+      [0.62, 1.98, 0.24, 0.62, false],
+      [-0.58, 1.92, -0.2, 0.64, true],
+      [0.18, 2.02, -0.52, 0.56, false],
+      [-0.22, 2.12, 0.5, 0.54, true],
+    ]
+    for (const [x, y, z, r, usePrimary] of puffs) {
+      const m = mesh(new THREE.IcosahedronGeometry(r, 4), usePrimary ? leafMat1 : leafMat2, !ctx.isGhost, true)
+      m.position.set(x, y, z)
+      m.scale.set(1.12, 0.84, 1.12)
+      g.add(m)
+    }
+    if (!ctx.isGhost) {
+      const n = 20
+      const pos = new Float32Array(n * 3)
+      for (let i = 0; i < n; i++) pos.set([(rnd() - 0.5) * 2.2, 0.2 + rnd() * 2.3, (rnd() - 0.5) * 2.2], i * 3)
+      const pg = new THREE.BufferGeometry()
+      pg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+      const leaves = new THREE.Points(
+        pg,
+        new THREE.PointsMaterial({ color: col, size: 0.11, transparent: true, opacity: 0.9 }),
+      )
+      g.add(leaves)
+      addAnim((dt, elapsed, wind) => {
+        const attr = pg.attributes.position as THREE.BufferAttribute
+        for (let i = 0; i < n; i++) {
+          let y = attr.getY(i) - dt * 0.42
+          let x = attr.getX(i) + (Math.sin(elapsed * 2.2 + i) * 0.28 + 0.24 * wind) * dt
+          if (y < 0.05) {
+            y = 2.25 + (i % 3) * 0.16
+            x = (rnd() - 0.5) * 1.5
+          }
+          attr.setXY(i, x, y)
+        }
+        attr.needsUpdate = true
+      })
+    }
+    marker(g, 'anchor', 0, 3.1, 0)
+  } else if (kind === 'bamboo_grove') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#4ca864'
+    const stalkMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 })
+    const ringMat = new THREE.MeshStandardMaterial({ color: '#2b6138', roughness: 0.7 })
+    const stalks: THREE.Group[] = []
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + rnd() * 0.4
+      const r = i === 0 ? 0 : 0.26 + (i % 3) * 0.18
+      const h = 2.1 + (i % 4) * 0.42
+      const sg = new THREE.Group()
+      sg.position.set(Math.cos(a) * r, 0, Math.sin(a) * r)
+      sg.add(cyl(0.045, 0.055, h, stalkMat, 0, h / 2, 0, 8))
+      for (let j = 1; j <= 3; j++) {
+        sg.add(cyl(0.062, 0.062, 0.04, ringMat, 0, (h * j) / 4, 0, 8, false))
+      }
+      const tuft = mesh(new THREE.IcosahedronGeometry(0.28, 2), stalkMat, false, false)
+      tuft.scale.set(1.4, 0.5, 1.4)
+      tuft.position.set(0.08, h, 0)
+      sg.add(tuft)
+      g.add(sg)
+      stalks.push(sg)
+    }
+    addAnim((_dt, elapsed, wind) => {
+      for (let i = 0; i < stalks.length; i++) {
+        stalks[i].rotation.z = Math.sin(elapsed * 1.6 + i * 0.7) * 0.05 * Math.max(0.7, wind * 0.8)
+      }
+    })
+    marker(g, 'anchor', 0, 3.2, 0)
+  } else if (kind === 'giant_mushroom') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#c06eff'
+    const capMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.55,
+      roughness: 0.45,
+    })
+    const gillMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
+    const spotMat = new THREE.MeshBasicMaterial({ color: '#fff4d6', toneMapped: false })
+    const specs: [number, number, number, number][] = [
+      [0, 0, 1.65, 0.92],
+      [0.62, 0.35, 1.05, 0.56],
+      [-0.56, -0.28, 0.82, 0.46],
+    ]
+    for (const [x, z, h, r] of specs) {
+      g.add(cyl(r * 0.22, r * 0.34, h, mats.plasterWarm, x, h / 2, z, 12))
+      const cap = mesh(
+        new THREE.SphereGeometry(r, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        capMat,
+        !ctx.isGhost,
+        true,
+      )
+      cap.position.set(x, h - 0.05, z)
+      g.add(cap)
+      const gill = mesh(new THREE.CircleGeometry(r * 0.94, 24), gillMat, false, false)
+      gill.rotation.x = Math.PI / 2
+      gill.position.set(x, h - 0.04, z)
+      g.add(gill)
+      for (let s = 0; s < 5; s++) {
+        const a = (s / 5) * Math.PI * 2 + x
+        const spot = mesh(new THREE.SphereGeometry(r * 0.11, 10, 8), spotMat, false, false)
+        spot.position.set(x + Math.cos(a) * r * 0.56, h + r * 0.55, z + Math.sin(a) * r * 0.56)
+        g.add(spot)
+      }
+    }
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.position.set(0, 1.5, 0)
+    halo.scale.setScalar(3.0)
+    g.add(halo)
+    addAnim((_dt, elapsed) => {
+      capMat.emissiveIntensity = 0.5 + Math.sin(elapsed * 2.1 + row.id) * 0.18
+    })
+    marker(g, 'anchor', 0, 2.7, 0)
+  } else if (kind === 'cherry_pond') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#7cdfff'
+    // Natural irregular pebble border around tranquil koi pond
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      const r = 1.24 + (i % 2) * 0.12
+      const rock = mesh(pebbleGeometry(0.24 + (i % 3) * 0.06, i * 2.1), i % 2 ? mats.stone : mats.stoneDark)
+      rock.position.set(Math.cos(a) * r, 0.12, Math.sin(a) * r)
+      rock.scale.set(1.2, 0.65, 1.0)
+      g.add(rock)
+    }
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.22,
+      roughness: 0.15,
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+    })
+    const pond = mesh(new THREE.CircleGeometry(1.2, 48), waterMat, false, false)
+    pond.rotation.x = -Math.PI / 2
+    pond.position.y = 0.08
+    g.add(pond)
+    // Lily pads & pink lotus blossoms
+    for (const [lx, lz, lr] of [
+      [-0.55, 0.35, 0.24],
+      [0.48, -0.42, 0.22],
+      [0.62, 0.25, 0.18],
+    ] as [number, number, number][]) {
+      const pad = mesh(new THREE.CircleGeometry(lr, 16, 0.2, Math.PI * 1.8), mats.leaf, false, false)
+      pad.rotation.x = -Math.PI / 2
+      pad.position.set(lx, 0.1, lz)
+      g.add(pad)
+      const lotus = mesh(new THREE.ConeGeometry(0.11, 0.14, 6), mats.sakura, false, false)
+      lotus.position.set(lx, 0.16, lz)
+      g.add(lotus)
+    }
+    // 3 Animated swimming koi fish
+    const koiColors = ['#ff6b2b', '#fff5e6', '#ff9b42']
+    const kois: { grp: THREE.Group; r: number; sp: number; phase: number }[] = []
+    for (let i = 0; i < 3; i++) {
+      const kg = new THREE.Group()
+      const kMat = new THREE.MeshBasicMaterial({ color: koiColors[i], toneMapped: false })
+      const body = mesh(new THREE.SphereGeometry(0.08, 12, 8), kMat, false, false)
+      body.scale.set(0.65, 0.55, 2.1)
+      kg.add(body)
+      const r = 0.42 + i * 0.22
+      const phase = i * 2.1
+      kg.position.set(Math.cos(phase) * r, 0.095, Math.sin(phase) * r)
+      kg.rotation.y = -phase
+      g.add(kg)
+      kois.push({ grp: kg, r, sp: 0.55 + i * 0.15, phase })
+    }
+    addAnim((_dt, elapsed) => {
+      for (const k of kois) {
+        const a = elapsed * k.sp + k.phase
+        k.grp.position.set(Math.cos(a) * k.r, 0.095, Math.sin(a) * k.r)
+        k.grp.rotation.y = -a
+      }
+    })
+    marker(g, 'anchor', 0, 1.1, 0)
+  } else if (kind === 'hedge_maze') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ff7aa8'
+    const roseMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.72 })
+    // Stone garden curb + trimmed boxwood hedge wall + corner topiary orbs
+    g.add(box(2.35, 0.2, 0.85, mats.stone, 0, 0.1, 0))
+    g.add(box(2.2, 0.92, 0.68, mats.pine, 0, 0.66, 0))
+    for (const sx of [-0.95, 0.95]) {
+      const orb = mesh(new THREE.IcosahedronGeometry(0.34, 3), mats.leaf, !ctx.isGhost, true)
+      orb.position.set(sx, 1.32, 0)
+      g.add(orb)
+    }
+    for (let i = 0; i < 6; i++) {
+      const rx = -0.82 + i * 0.33
+      const rose = mesh(new THREE.IcosahedronGeometry(0.085, 2), roseMat, false, false)
+      rose.position.set(rx, 0.82 + (i % 2) * 0.18, i % 2 ? 0.35 : -0.35)
+      g.add(rose)
+    }
+    marker(g, 'anchor', 0, 1.75, 0)
+  } else if (kind === 'rock_arch') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#5be4ff'
+    const crysMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
+    // Natural stone pillars + arched boulder capstone
+    for (const s of [-1, 1]) {
+      for (let j = 0; j < 3; j++) {
+        const b = mesh(pebbleGeometry(0.42 - j * 0.04, j * 3.1 + s), j % 2 ? mats.stone : mats.stoneDark)
+        b.position.set(s * (1.15 - j * 0.12), 0.36 + j * 0.62, 0)
+        b.scale.set(1.1, 1.0, 1.15)
+        g.add(b)
+      }
+    }
+    for (let i = -2; i <= 2; i++) {
+      const a = (i / 2) * 0.85
+      const cap = mesh(pebbleGeometry(0.38, i * 2.3 + 5), mats.stoneDark)
+      cap.position.set(Math.sin(a) * 1.15, 1.65 + Math.cos(a) * 0.88, 0)
+      cap.scale.set(1.25, 0.8, 1.05)
+      g.add(cap)
+    }
+    // Glowing moss crystal shards along arch
+    for (const [cx, cy, cz] of [
+      [-1.05, 1.1, 0.36],
+      [1.05, 1.25, -0.32],
+      [0, 2.55, 0.28],
+    ] as [number, number, number][]) {
+      const shard = mesh(new THREE.OctahedronGeometry(0.14, 0), crysMat, false, false)
+      shard.scale.set(0.7, 1.6, 0.7)
+      shard.position.set(cx, cy, cz)
+      g.add(shard)
+    }
+    marker(g, 'anchor', 0, 3.0, 0)
+  } else if (kind === 'stone_path') {
+    // Low-profile cobblestone plaza/walkway cluster
+    const stones: [number, number, number, number, number][] = [
+      [0, 0, 0.82, 0.62, 0.1],
+      [-0.78, -0.25, 0.62, 0.56, -0.25],
+      [0.78, 0.22, 0.64, 0.54, 0.22],
+      [-0.52, 0.58, 0.56, 0.46, 0.18],
+      [0.52, -0.56, 0.58, 0.48, -0.15],
+      [-0.08, -0.78, 0.52, 0.4, 0.05],
+      [0.12, 0.78, 0.54, 0.42, -0.08],
+    ]
+    stones.forEach(([x, z, w, d, ry], idx) => {
+      const paver = box(w, 0.1, d, idx % 2 === 0 ? mats.path : mats.stone, x, 0.05, z, false)
+      paver.rotation.y = ry
+      g.add(paver)
+    })
+    marker(g, 'anchor', 0, 0.6, 0)
+  } else if (kind === 'well') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#66dfff'
+    // Circular stone well wall + shimmering water + timber roof & suspended bucket
+    g.add(cyl(0.68, 0.76, 0.78, mats.stone, 0, 0.39, 0, 16))
+    const rim = mesh(new THREE.TorusGeometry(0.68, 0.1, 10, 28), mats.stoneDark, !ctx.isGhost, true)
+    rim.rotation.x = Math.PI / 2
+    rim.position.y = 0.78
+    g.add(rim)
+    const water = mesh(
+      new THREE.CircleGeometry(0.58, 24),
+      new THREE.MeshBasicMaterial({ color: col, toneMapped: false }),
+      false,
+      false,
+    )
+    water.rotation.x = -Math.PI / 2
+    water.position.y = 0.64
+    g.add(water)
+    for (const s of [-0.62, 0.62]) {
+      g.add(cyl(0.055, 0.065, 1.55, mats.woodDark, s, 1.48, 0, 8))
+    }
+    // Cross axle & bucket
+    g.add(cyl(0.04, 0.04, 1.32, mats.wood, 0, 1.52, 0, 8).rotateZ(Math.PI / 2))
+    g.add(cyl(0.015, 0.015, 0.52, mats.iron, 0, 1.24, 0, 6, false))
+    g.add(cyl(0.16, 0.13, 0.24, mats.wood, 0, 0.96, 0, 10))
+    // Small pitched shingle roof
+    for (const s of [-1, 1]) {
+      const slab = box(1.65, 0.08, 0.92, mats.door, 0, 2.48, s * 0.32)
+      slab.rotation.x = s * 0.62
+      g.add(slab)
+    }
+    marker(g, 'anchor', 0, 2.95, 0)
+  } else if (kind === 'campfire') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ff8c2e'
+    // Circle of river stones + crossed logs
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const st = mesh(pebbleGeometry(0.16, i * 1.9), mats.stoneDark)
+      st.position.set(Math.cos(a) * 0.56, 0.1, Math.sin(a) * 0.56)
+      st.scale.set(1.2, 0.75, 1.0)
+      g.add(st)
+    }
+    for (let i = 0; i < 4; i++) {
+      const log = cyl(0.065, 0.075, 0.76, mats.woodDark, 0, 0.14, 0, 8)
+      log.rotation.z = Math.PI / 2 - 0.24
+      log.rotation.y = (i * Math.PI) / 2 + 0.4
+      g.add(log)
+    }
+    // Cozy sitting logs around fire
+    for (const [sx, sz, ry] of [
+      [0, 1.15, 0],
+      [1.12, -0.35, -1.1],
+    ] as [number, number, number][]) {
+      const seat = cyl(0.16, 0.17, 1.1, mats.wood, sx, 0.16, sz, 10)
+      seat.rotation.z = Math.PI / 2
+      seat.rotation.y = ry
+      g.add(seat)
+    }
+    const flameOuter = mesh(
+      new THREE.ConeGeometry(0.28, 0.75, 16),
+      new THREE.MeshBasicMaterial({ color: col, toneMapped: false }),
+      false,
+      false,
+    )
+    flameOuter.position.y = 0.48
+    const flameInner = mesh(
+      new THREE.ConeGeometry(0.15, 0.45, 12),
+      new THREE.MeshBasicMaterial({ color: '#fff2a6', toneMapped: false }),
+      false,
+      false,
+    )
+    flameInner.position.y = 0.36
+    g.add(flameOuter, flameInner)
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.position.y = 0.55
+    halo.scale.setScalar(2.2)
+    g.add(halo)
+    addAnim((_dt, elapsed) => {
+      const f = 1 + Math.sin(elapsed * 13 + row.id) * 0.15 + Math.cos(elapsed * 21) * 0.08
+      flameOuter.scale.set(1, f, 1)
+      flameInner.scale.set(1, f * 1.1, 1)
+      halo.scale.setScalar(2.1 * f)
+    })
+    marker(g, 'anchor', 0, 1.4, 0)
+  } else if (kind === 'portal_gate') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#a855ff'
+    // Stepped ancient plinth + rune-carved stone ring + swirling energy vortex
+    g.add(box(2.5, 0.28, 1.2, mats.stoneDark, 0, 0.14, 0))
+    const ring = mesh(new THREE.TorusGeometry(1.18, 0.22, 12, 32), mats.stone, !ctx.isGhost, true)
+    ring.position.y = 1.42
+    g.add(ring)
+    const runeMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const tick = mesh(new THREE.OctahedronGeometry(0.1, 0), runeMat, false, false)
+      tick.position.set(Math.cos(a) * 1.18, 1.42 + Math.sin(a) * 1.18, 0.2)
+      g.add(tick)
+    }
+    const vortexMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(col) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float a = atan(p.y, p.x);
+          float swirl = 0.5 + 0.5 * sin(a * 4.0 + r * 8.0 - uTime * 3.2);
+          float core = smoothstep(1.0, 0.15, r);
+          vec3 col = mix(uColor, vec3(1.0), swirl * 0.55 * core);
+          gl_FragColor = vec4(col * 1.35, core * (0.55 + swirl * 0.4));
+        }
+      `,
+    })
+    const vortex = new THREE.Mesh(new THREE.CircleGeometry(1.02, 36), vortexMat)
+    vortex.position.y = 1.42
+    g.add(vortex)
+    addAnim((_dt, elapsed) => {
+      vortexMat.uniforms.uTime.value = elapsed
+    })
+    marker(g, 'anchor', 0, 2.95, 0)
+  } else if (kind === 'torii_gate') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#c9382b'
+    const vermilionMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.62 })
+    // Stone pillar bases + twin vermilion pillars
+    for (const s of [-1, 1]) {
+      g.add(cyl(0.18, 0.22, 0.42, mats.stoneDark, s * 1.05, 0.21, 0, 12))
+      g.add(cyl(0.13, 0.15, 2.55, vermilionMat, s * 1.05, 1.65, 0, 14))
+    }
+    // Lower tie beam (nuki) + sweeping curved upper lintel (kasagi) + black top cap
+    g.add(box(2.8, 0.18, 0.18, vermilionMat, 0, 2.38, 0))
+    g.add(box(3.35, 0.22, 0.26, vermilionMat, 0, 2.92, 0))
+    g.add(box(3.52, 0.12, 0.3, mats.iron, 0, 3.08, 0))
+    // Center tablet + glowing hanging lanterns
+    g.add(box(0.32, 0.48, 0.1, mats.iron, 0, 2.66, 0))
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#ffd978', toneMapped: false })
+    for (const s of [-0.62, 0.62]) {
+      const l = mesh(new THREE.SphereGeometry(0.12, 14, 10), lampMat, false, false)
+      l.scale.set(0.85, 1.25, 0.85)
+      l.position.set(s, 2.1, 0)
+      g.add(l)
+    }
+    marker(g, 'anchor', 0, 3.45, 0)
+  } else if (kind === 'clock_sundial') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffd978'
+    // Stepped octagonal plaza pedestal + brass dial + gnomon
+    g.add(cyl(0.95, 1.08, 0.22, mats.stoneDark, 0, 0.11, 0, 8))
+    g.add(cyl(0.68, 0.78, 0.2, mats.stone, 0, 0.32, 0, 8))
+    g.add(cyl(0.24, 0.32, 0.78, mats.stone, 0, 0.8, 0, 12))
+    g.add(cyl(0.56, 0.48, 0.12, mats.brass, 0, 1.24, 0, 24))
+    const gnomon = mesh(new THREE.ConeGeometry(0.16, 0.56, 3), mats.brass, !ctx.isGhost, false)
+    gnomon.position.set(0, 1.56, 0)
+    gnomon.rotation.x = 0.28
+    g.add(gnomon)
+    const starMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2
+      const dot = mesh(new THREE.OctahedronGeometry(0.075, 0), starMat, false, false)
+      dot.position.set(Math.cos(a) * 0.46, 1.34, Math.sin(a) * 0.46)
+      g.add(dot)
+    }
+    marker(g, 'anchor', 0, 2.1, 0)
+  } else if (kind === 'cart_wagon') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#efe6d5'
+    const coverMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.82, side: THREE.DoubleSide })
+    // Wooden wagon bed + side rails + pull shafts
+    g.add(box(1.15, 0.42, 1.9, mats.wood, 0, 0.68, 0))
+    for (const s of [-0.36, 0.36]) {
+      g.add(box(0.08, 0.08, 0.95, mats.woodDark, s, 0.54, 1.35))
+    }
+    // Arched cloth canopy cover
+    const canopy = mesh(
+      new THREE.CylinderGeometry(0.58, 0.58, 1.78, 18, 1, false, 0, Math.PI),
+      coverMat,
+      !ctx.isGhost,
+      true,
+    )
+    canopy.rotation.z = Math.PI / 2
+    canopy.rotation.y = Math.PI / 2
+    canopy.position.set(0, 0.88, -0.04)
+    g.add(canopy)
+    // 4 Spoked wooden wheels
+    for (const sx of [-0.66, 0.66]) {
+      for (const sz of [-0.56, 0.56]) {
+        const wheel = mesh(new THREE.TorusGeometry(0.36, 0.055, 8, 20), mats.woodDark, !ctx.isGhost, false)
+        wheel.rotation.y = Math.PI / 2
+        wheel.position.set(sx, 0.4, sz)
+        g.add(wheel)
+        const hub = cyl(0.06, 0.06, 0.14, mats.iron, sx, 0.4, sz, 8, false)
+        hub.rotation.z = Math.PI / 2
+        g.add(hub)
+      }
+    }
+    // Glowing front merchant lamp
+    const lamp = mesh(
+      new THREE.SphereGeometry(0.1, 12, 10),
+      new THREE.MeshBasicMaterial({ color: '#ffca72', toneMapped: false }),
+      false,
+      false,
+    )
+    lamp.position.set(0.48, 1.05, 0.96)
+    g.add(lamp)
+    marker(g, 'anchor', 0, 1.85, 0)
+  } else if (kind === 'bench_lamp') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffcf7a'
+    // Wooden slat bench with iron frame
+    g.add(box(1.45, 0.08, 0.48, mats.wood, -0.15, 0.42, 0))
+    g.add(box(1.45, 0.42, 0.07, mats.wood, -0.15, 0.72, -0.22))
+    for (const sx of [-0.72, 0.42]) {
+      g.add(box(0.08, 0.44, 0.46, mats.iron, sx, 0.22, 0))
+      g.add(box(0.07, 0.56, 0.07, mats.iron, sx, 0.68, -0.22))
+    }
+    // Companion garden lamp post & flower pot on right side
+    g.add(cyl(0.045, 0.065, 1.85, mats.iron, 0.85, 0.92, -0.1, 8))
+    const globe = mesh(
+      new THREE.SphereGeometry(0.14, 16, 12),
+      new THREE.MeshBasicMaterial({ color: col, toneMapped: false }),
+      false,
+      false,
+    )
+    globe.position.set(0.85, 1.94, -0.1)
+    g.add(globe)
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    halo.position.set(0.85, 1.94, -0.1)
+    halo.scale.setScalar(1.4)
+    g.add(halo)
+    g.add(cyl(0.2, 0.15, 0.28, mats.stone, -1.08, 0.14, 0.05, 10))
+    const bush = mesh(new THREE.IcosahedronGeometry(0.18, 2), mats.flower, false, false)
+    bush.position.set(-1.08, 0.36, 0.05)
+    g.add(bush)
+    marker(g, 'anchor', 0, 2.25, 0)
+  } else if (kind === 'butterflies') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ff8fd4'
+    const palette = [col, '#7be8ff', '#ffd978', '#c08cff']
+    const group = new THREE.Group()
+    const flies: { grp: THREE.Group; lW: THREE.Mesh; rW: THREE.Mesh; r: number; y: number; sp: number; phase: number }[] = []
+    for (let i = 0; i < 7; i++) {
+      const bGrp = new THREE.Group()
+      const mat = new THREE.MeshBasicMaterial({
+        color: palette[i % palette.length],
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      })
+      const wGeo = new THREE.PlaneGeometry(0.2, 0.16)
+      wGeo.translate(0.1, 0, 0)
+      const lW = new THREE.Mesh(wGeo, mat)
+      const rW = new THREE.Mesh(wGeo, mat)
+      rW.scale.x = -1
+      bGrp.add(lW, rW)
+      const r = 0.45 + (i % 3) * 0.45
+      const y = 0.65 + (i % 4) * 0.32
+      const phase = (i / 7) * Math.PI * 2 + row.id
+      bGrp.position.set(Math.cos(phase) * r, y, Math.sin(phase) * r)
+      bGrp.rotation.y = -phase
+      lW.rotation.z = 0.4
+      rW.rotation.z = -0.4
+      group.add(bGrp)
+      flies.push({ grp: bGrp, lW, rW, r, y, sp: 0.75 + (i % 3) * 0.22, phase })
+    }
+    g.add(group)
+    if (!ctx.isGhost) {
+      addAnim((_dt, elapsed) => {
+        for (const f of flies) {
+          const a = elapsed * f.sp + f.phase
+          f.grp.position.set(
+            Math.cos(a) * f.r,
+            f.y + Math.sin(elapsed * 2.8 + f.phase) * 0.25,
+            Math.sin(a) * f.r,
+          )
+          f.grp.rotation.y = -a
+          const fl = 0.15 + Math.abs(Math.sin(elapsed * 14 + f.phase * 3)) * 0.75
+          f.lW.rotation.z = fl
+          f.rW.rotation.z = -fl
+        }
+      })
+    }
+    marker(g, 'anchor', 0, 1.9, 0)
+  } else if (kind === 'sky_lanterns') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffb84d'
+    const paperMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false })
+    const lanterns: { mesh: THREE.Mesh; halo: THREE.Sprite; x: number; z: number; phase: number; speed: number }[] = []
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + row.id
+      const r = 0.45 + (i % 3) * 0.62
+      const x = Math.cos(a) * r
+      const z = Math.sin(a) * r
+      const phase = i / 8
+      const y = 0.8 + phase * 4.5
+      const m = mesh(new THREE.CylinderGeometry(0.16, 0.11, 0.34, 10), paperMat, false, false)
+      m.position.set(x, y, z)
+      g.add(m)
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: TEX.glow,
+          color: col,
+          transparent: true,
+          opacity: 0.58,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      )
+      halo.position.set(x, y, z)
+      halo.scale.setScalar(1.1)
+      g.add(halo)
+      lanterns.push({ mesh: m, halo, x, z, phase, speed: 0.12 + (i % 3) * 0.03 })
+    }
+    if (!ctx.isGhost) {
+      addAnim((dt, elapsed, wind) => {
+        for (let i = 0; i < lanterns.length; i++) {
+          const l = lanterns[i]
+          l.phase = (l.phase + dt * l.speed) % 1
+          const y = 0.6 + l.phase * 5.8
+          const lx = l.x + Math.sin(elapsed * 0.9 + i) * 0.25 + l.phase * 0.5 * wind
+          const lz = l.z + Math.cos(elapsed * 0.8 + i) * 0.25
+          l.mesh.position.set(lx, y, lz)
+          l.halo.position.set(lx, y, lz)
+          const fade = Math.sin(l.phase * Math.PI)
+          l.halo.material.opacity = 0.55 * fade
+        }
+      })
+    }
+    marker(g, 'anchor', 0, 3.2, 0)
+  } else if (kind === 'cloud_manta') {
+    const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#66e6ff'
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+      metalness: 0.1,
+    })
+    const manta = new THREE.Group()
+    const torso = mesh(new THREE.SphereGeometry(0.65, 20, 14), bodyMat, false, false)
+    torso.scale.set(1.1, 0.26, 1.55)
+    manta.add(torso)
+    const wingGeo = new THREE.BufferGeometry()
+    wingGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0.65, 2.2, 0.08, -0.1, 0.65, 0, -0.85, 0, 0, -0.65], 3),
+    )
+    wingGeo.setIndex([0, 1, 2, 0, 2, 3])
+    wingGeo.computeVertexNormals()
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: col,
+      emissiveIntensity: 0.72,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    })
+    const wingL = new THREE.Mesh(wingGeo, wingMat)
+    const wingR = new THREE.Mesh(wingGeo, wingMat)
+    wingR.scale.x = -1
+    manta.add(wingL, wingR)
+    const tail = mesh(new THREE.ConeGeometry(0.06, 2.2, 8), bodyMat, false, false)
+    tail.rotation.x = -Math.PI / 2
+    tail.position.set(0, 0, -1.8)
+    manta.add(tail)
+    const aura = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: TEX.glow,
+        color: col,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    )
+    aura.scale.setScalar(3.6)
+    manta.add(aura)
+    g.add(manta)
+    const orbitR = 10.2 + (row.id % 3) * 1.8
+    if (!ctx.isGhost) {
+      addAnim((_dt, elapsed) => {
+        const a = elapsed * 0.26 + row.id * 1.6
+        manta.position.set(Math.cos(a) * orbitR, Math.sin(elapsed * 0.9 + row.id) * 0.75, Math.sin(a) * orbitR)
+        manta.rotation.y = -a
+        const fl = Math.sin(elapsed * 2.8 + row.id) * 0.36
+        wingL.rotation.z = fl
+        wingR.rotation.z = -fl
+      })
+    }
+    marker(g, 'anchor', 0, 1.8, 0)
   } else {
     // fireflies (default fallback)
     const col = row.color && row.color !== 'default' ? lightColor(row.color).hex : '#ffd670'

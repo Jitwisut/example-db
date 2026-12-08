@@ -106,13 +106,28 @@ export class BlitzSceneManager {
       bg.rotation.y = finite(b.rot_y, 0)
       bg.scale.setScalar(clampScale(b.scale))
 
-      if (type === 'keep') {
+      if (type === 'keep' || type === 'cathedral') {
         bg.add(box(2.2, 3.4, 2.2, this.mats.plaster, 0, 1.7, 0, false))
         bg.add(cone(1.75, 3.6, rMat, 0, 5.2, 0, 10))
-      } else if (type === 'tower' || type === 'observatory' || type === 'windmill') {
+      } else if (
+        type === 'tower' ||
+        type === 'observatory' ||
+        type === 'windmill' ||
+        type === 'clock_tower' ||
+        type === 'wizard_tower' ||
+        type === 'lighthouse' ||
+        type === 'pagoda'
+      ) {
         bg.add(cyl(0.58, 0.68, 3.3, this.mats.plaster, 0, 1.65, 0, 12, false))
         bg.add(cone(0.9, 1.7, rMat, 0, 4.1, 0, 12))
-      } else if (type === 'gatehouse' || type === 'hall') {
+      } else if (
+        type === 'gatehouse' ||
+        type === 'hall' ||
+        type === 'library' ||
+        type === 'tavern' ||
+        type === 'greenhouse' ||
+        type === 'bastion'
+      ) {
         bg.add(box(2.1, 1.9, 1.4, this.mats.plasterWarm, 0, 0.95, 0, false))
         bg.add(cone(1.55, 1.35, rMat, 0, 2.55, 0, 4).rotateY(Math.PI / 4))
       } else {
@@ -129,9 +144,23 @@ export class BlitzSceneManager {
       const dy = finite(d.y_offset, 0)
       const colHex = lightColor(d.color).hex
 
-      if (d.kind === 'sakura_tree' || d.kind === 'glow_tree' || d.kind === 'pine_tree') {
+      if (
+        d.kind === 'sakura_tree' ||
+        d.kind === 'glow_tree' ||
+        d.kind === 'pine_tree' ||
+        d.kind === 'willow_tree' ||
+        d.kind === 'autumn_tree' ||
+        d.kind === 'bamboo_grove'
+      ) {
         const trunk = cyl(0.14, 0.2, 1.3, this.mats.wood, dx, dy + 0.65, dz, 6, false)
-        const crownCol = d.kind === 'sakura_tree' ? '#f59abf' : d.kind === 'glow_tree' ? colHex : '#3f724d'
+        const crownCol =
+          d.kind === 'sakura_tree'
+            ? '#f59abf'
+            : d.kind === 'autumn_tree'
+              ? '#e87a2e'
+              : d.kind === 'glow_tree'
+                ? colHex
+                : '#3f724d'
         const foliage = new THREE.Mesh(
           d.kind === 'pine_tree' ? new THREE.ConeGeometry(0.85, 2.1, 24) : new THREE.SphereGeometry(0.85, 24, 16),
           new THREE.MeshStandardMaterial({
@@ -151,12 +180,12 @@ export class BlitzSceneManager {
         wf.position.set(dx, -2.5, dz)
         wf.rotation.y = Math.atan2(dx, dz)
         g.add(wf)
-      } else if (d.kind === 'airship' || d.kind === 'hot_air_balloon') {
+      } else if (d.kind === 'airship' || d.kind === 'hot_air_balloon' || d.kind === 'cloud_manta') {
         const orb = new THREE.Mesh(
           new THREE.SphereGeometry(0.75, 24, 16),
           new THREE.MeshStandardMaterial({ color: colHex, roughness: 0.45, emissive: colHex, emissiveIntensity: 0.25 }),
         )
-        orb.scale.set(d.kind === 'airship' ? 0.75 : 1, 0.9, d.kind === 'airship' ? 1.65 : 1)
+        orb.scale.set(d.kind === 'airship' ? 0.75 : 1, d.kind === 'cloud_manta' ? 0.35 : 0.9, d.kind === 'airship' ? 1.65 : 1)
         orb.position.set(dx, Math.max(4.2, dy), dz)
         g.add(orb)
       } else {

@@ -94,4 +94,25 @@ describe('AI-to-SQL Magic Wand (Tier 1 Local Thai/EN Engine & Safety)', () => {
     expect(spell.sql).toContain("'crystal_cluster'")
     expect(spell.warning).toBeUndefined()
   })
+
+  it('compiles new Thai and English buildings & decorations without false lock warnings', async () => {
+    const SQL = await initSqlJs()
+    const db = createDbFromTemplate(SQL, 'starter_keep')
+    const snap = readSnapshot(db)
+    db.close()
+
+    const thSpell = compileLocalSpell('สร้างมหาวิหาร 1 แห่ง และสร้างเจดีย์ 1 หลัง และปล่อยโคมลอย 2 ดวง', snap, [])
+    expect(thSpell.ok).toBe(true)
+    expect(thSpell.sql).toContain("'cathedral'")
+    expect(thSpell.sql).toContain("'pagoda'")
+    expect(thSpell.sql).toContain("'sky_lanterns'")
+    expect(thSpell.warning).toBeUndefined()
+
+    const enSpell = compileLocalSpell('build a lighthouse and add 2 koi ponds and 1 arcane portal', snap, [])
+    expect(enSpell.ok).toBe(true)
+    expect(enSpell.sql).toContain("'lighthouse'")
+    expect(enSpell.sql).toContain("'cherry_pond'")
+    expect(enSpell.sql).toContain("'portal_gate'")
+    expect(enSpell.warning).toBeUndefined()
+  })
 })

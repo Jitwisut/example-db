@@ -291,10 +291,10 @@ ALLOWED TABLES ONLY:
 - world_meta (key TEXT PRIMARY KEY, value TEXT) -- key 'weather' accepts: moonlit, dawn, sunset, storm, aurora, snow, eclipse; key 'biome' accepts: classic, crystal, sakura, glacier, obsidian
 - islands (id, name, altitude [900..2000], district, radius [2..12], x, z, seed)
 - buildings (id, island_id, name, type, roof_color, occupied, x, z, rot_y, scale [0.5..2.0])
-  valid building types: keep, tower, hall, cottage, house, barn, stall, observatory, windmill, gatehouse, wall
+  valid building types: keep, tower, hall, cottage, house, barn, stall, observatory, windmill, gatehouse, wall, cathedral, clock_tower, wizard_tower, library, tavern, blacksmith, greenhouse, pagoda, pavilion, lighthouse, dock, bastion
   valid roof_color: red, green, slate, brown, cream, blue, purple, gold, pink, cyan, crystal, aurora_roof
 - decorations (id, island_id, kind, color, x, z, y_offset, rot_y, scale [0.4..2.5])
-  valid kinds: waterfall, sakura_tree, glow_tree, crystal_cluster, flower_garden, pine_tree, banner_pole, torch_brazier, arch_gate, statue, magic_fountain, bridge_arch, airship, hot_air_balloon, birds, fireflies, sky_dragon, sky_beacon, rune_ring, floating_obelisk, star_orrery, sky_phoenix, astral_whale
+  valid kinds: waterfall, sakura_tree, glow_tree, crystal_cluster, flower_garden, pine_tree, willow_tree, autumn_tree, bamboo_grove, giant_mushroom, cherry_pond, hedge_maze, rock_arch, banner_pole, torch_brazier, arch_gate, statue, magic_fountain, bridge_arch, stone_path, well, campfire, portal_gate, torii_gate, clock_sundial, cart_wagon, bench_lamp, airship, hot_air_balloon, birds, fireflies, butterflies, sky_lanterns, cloud_manta, sky_dragon, sky_beacon, rune_ring, floating_obelisk, star_orrery, sky_phoenix, astral_whale
 - residents (id, building_id, name, occupation, age)
 - lanterns (id, building_id, island_id, brightness [0..1], active [0|1], color, x, z)
 - routes (id, from_island_id, to_island_id, route_type)

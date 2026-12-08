@@ -56,6 +56,18 @@ interface BuildingSpec {
 }
 
 const BUILDING_SPECS: BuildingSpec[] = [
+  { type: 'cathedral', defaultName: 'Grand Cathedral', defaultRoof: 'blue', patterns: [/มหาวิหาร|โบสถ์ใหญ่|\bcathedrals?\b|\bchurches?\b/i] },
+  { type: 'clock_tower', defaultName: 'Clock Tower', defaultRoof: 'slate', patterns: [/หอนาฬิกา|\bclock[_\s]?towers?\b|\bbelfr(?:y|ies)\b/i] },
+  { type: 'wizard_tower', defaultName: 'Wizard Tower', defaultRoof: 'purple', patterns: [/หอคอยจอมเวท|หอเวทมนตร์|\bwizard[_\s]?towers?\b|\bmage[_\s]?towers?\b/i] },
+  { type: 'library', defaultName: 'Arcane Library', defaultRoof: 'gold', patterns: [/หอสมุด|ห้องสมุด|\blibrar(?:y|ies)\b|\barchives?\b/i] },
+  { type: 'tavern', defaultName: 'Cloud Tavern', defaultRoof: 'brown', patterns: [/โรงเตี๊ยม|ร้านเหล้า|โรงแรม|\btaverns?\b|\binns?\b/i] },
+  { type: 'blacksmith', defaultName: 'Sky Forge', defaultRoof: 'red', patterns: [/โรงตีเหล็ก|เตาหลอม|\bblacksmiths?\b|\bforges?\b|\bsmith(?:y|ies)\b/i] },
+  { type: 'greenhouse', defaultName: 'Conservatory', defaultRoof: 'cyan', patterns: [/เรือนกระจก|\bgreenhouses?\b|\bconservator(?:y|ies)\b/i] },
+  { type: 'pagoda', defaultName: 'Sky Pagoda', defaultRoof: 'red', patterns: [/เจดีย์|ปราสาทญี่ปุ่น|\bpagodas?\b|\btemples?\b/i] },
+  { type: 'pavilion', defaultName: 'Royal Gazebo', defaultRoof: 'gold', patterns: [/ศาลา|\bpavilions?\b|\bgazebos?\b/i] },
+  { type: 'lighthouse', defaultName: 'Cloud Lighthouse', defaultRoof: 'red', patterns: [/ประภาคารเมฆ|ประภาคาร|\blighthouses?\b/i] },
+  { type: 'dock', defaultName: 'Skyship Dock', defaultRoof: 'blue', patterns: [/ท่าเรือเหาะ|ท่าเรือ|\bdocks?\b|\bpiers?\b/i] },
+  { type: 'bastion', defaultName: 'Corner Bastion', defaultRoof: 'slate', patterns: [/ป้อมมุม|ป้อมปราการ|\bbastions?\b|\bfortress(?:es)?\b/i] },
   { type: 'keep', defaultName: 'Grand Keep', defaultRoof: 'red', patterns: [/ปราสาทหลัก|ปราสาทใหญ่|ป้อมกลาง|\bkeeps?\b|\bcitadels?\b|\bcastles?\b/i] },
   { type: 'observatory', defaultName: 'Star Observatory', defaultRoof: 'blue', patterns: [/หอดูดาว|\bobservator(?:y|ies)\b/i] },
   { type: 'windmill', defaultName: 'Cloud Windmill', defaultRoof: 'brown', patterns: [/กังหันลม|กังหัน|\bwindmills?\b/i] },
@@ -81,7 +93,7 @@ interface DecorSpec {
 
 const DECOR_SPECS: DecorSpec[] = [
   { kind: 'sky_dragon', thaiLabel: 'มังกรฟ้า', defaultColor: 'purple', airborne: true, lockedKey: 'decor:sky_dragon', patterns: [/มังกร|\bdragons?\b/i] },
-  { kind: 'sky_beacon', thaiLabel: 'ประภาคารลำแสง', defaultColor: 'gold', lockedKey: 'decor:sky_beacon', patterns: [/ประภาคาร|หอแสง|ลำแสง|\bbeacons?\b/i] },
+  { kind: 'sky_beacon', thaiLabel: 'ประภาคารลำแสง', defaultColor: 'gold', lockedKey: 'decor:sky_beacon', patterns: [/ประภาคารลำแสง|หอแสง|ลำแสง|\bbeacons?\b/i] },
   { kind: 'rune_ring', thaiLabel: 'วงแหวนรูน', defaultColor: 'gold', airborne: true, lockedKey: 'decor:rune_ring', patterns: [/วงแหวนรูน|วงแหวนเวท|\brune[_\s]?rings?\b/i] },
   { kind: 'floating_obelisk', thaiLabel: 'เสาหินรูน', defaultColor: 'cyan', lockedKey: 'decor:floating_obelisk', patterns: [/เสาหินรูน|เสาลอยฟ้า|\bobelisks?\b/i] },
   { kind: 'waterfall', thaiLabel: 'น้ำตก', defaultColor: 'cyan', edgeSnap: true, patterns: [/น้ำตก|\bwaterfalls?\b/i] },
@@ -100,6 +112,24 @@ const DECOR_SPECS: DecorSpec[] = [
   { kind: 'arch_gate', thaiLabel: 'ซุ้มประตูโค้ง', defaultColor: 'warm', patterns: [/ซุ้มโค้ง|ซุ้มประตู|\barch(?:es)?\b/i] },
   { kind: 'statue', thaiLabel: 'รูปปั้น', defaultColor: 'cream', patterns: [/รูปปั้น|อนุสาวรีย์|\bstatues?\b/i] },
   { kind: 'bridge_arch', thaiLabel: 'สะพานโค้ง', defaultColor: 'brown', patterns: [/สะพานโค้ง|สะพานเล็ก|\bbridge[_\s]?arch(?:es)?\b/i] },
+  { kind: 'willow_tree', thaiLabel: 'ต้นหลิวย้อย', defaultColor: 'green', patterns: [/ต้นหลิว|หลิวย้อย|\bwillows?\b/i] },
+  { kind: 'autumn_tree', thaiLabel: 'ต้นเมเปิลทอง', defaultColor: 'orange', patterns: [/เมเปิล|ใบไม้ร่วง|\bmaples?\b|\bautumn[_\s]?trees?\b/i] },
+  { kind: 'bamboo_grove', thaiLabel: 'กอไผ่เขียว', defaultColor: 'green', patterns: [/กอไผ่|ต้นไผ่|ป่าไผ่|\bbamboos?\b/i] },
+  { kind: 'giant_mushroom', thaiLabel: 'เห็ดยักษ์เรืองแสง', defaultColor: 'purple', patterns: [/เห็ดยักษ์|เห็ดเรืองแสง|เห็ด|\bmushrooms?\b/i] },
+  { kind: 'cherry_pond', thaiLabel: 'บ่อปลาคาร์ป', defaultColor: 'cyan', patterns: [/บ่อปลาคาร์ป|บ่อปลา|สระบัว|\bkoi\b|\bponds?\b/i] },
+  { kind: 'hedge_maze', thaiLabel: 'พุ่มไม้ตัดแต่ง', defaultColor: 'pink', patterns: [/พุ่มไม้|เขาวงกต|\bhedges?\b|\btopiar(?:y|ies)\b/i] },
+  { kind: 'rock_arch', thaiLabel: 'ซุ้มหินธรรมชาติ', defaultColor: 'cyan', patterns: [/ซุ้มหินธรรมชาติ|โขดหิน|\brock[_\s]?arch(?:es)?\b/i] },
+  { kind: 'stone_path', thaiLabel: 'ทางเดินหิน', defaultColor: 'warm', patterns: [/ทางเดินหิน|ทางเดิน|ถนนหิน|\bpaths?\b|\bcobbles?\b|\bwalkways?\b/i] },
+  { kind: 'well', thaiLabel: 'บ่อน้ำอธิษฐาน', defaultColor: 'cyan', patterns: [/บ่อน้ำอธิษฐาน|บ่อน้ำ|\bwishing[_\s]?wells?\b|\bwells?\b/i] },
+  { kind: 'campfire', thaiLabel: 'กองไฟแคมป์', defaultColor: 'warm', patterns: [/กองไฟ|แคมป์ไฟ|\bcampfires?\b|\bbonfires?\b/i] },
+  { kind: 'portal_gate', thaiLabel: 'ประตูมิติเวท', defaultColor: 'purple', patterns: [/ประตูมิติ|วาร์ป|\bportals?\b/i] },
+  { kind: 'torii_gate', thaiLabel: 'ซุ้มโทริอิ', defaultColor: 'red', patterns: [/โทริอิ|เสาโทริอิ|\btoriis?\b/i] },
+  { kind: 'clock_sundial', thaiLabel: 'นาฬิกาแดดดารา', defaultColor: 'gold', patterns: [/นาฬิกาแดด|\bsundials?\b/i] },
+  { kind: 'cart_wagon', thaiLabel: 'เกวียนพ่อค้า', defaultColor: 'warm', patterns: [/เกวียน|รถม้า|\bwagons?\b|\bcarts?\b/i] },
+  { kind: 'bench_lamp', thaiLabel: 'ม้านั่งสวน', defaultColor: 'warm', patterns: [/ม้านั่ง|\bbenches?\b/i] },
+  { kind: 'butterflies', thaiLabel: 'ฝูงผีเสื้อเรืองแสง', defaultColor: 'pink', patterns: [/ผีเสื้อ|\bbutterfl(?:y|ies)\b/i] },
+  { kind: 'sky_lanterns', thaiLabel: 'โคมลอยยี่เป็ง', defaultColor: 'warm', patterns: [/โคมลอย|ยี่เป็ง|\bsky[_\s]?lanterns?\b|\bfloating[_\s]?lanterns?\b/i] },
+  { kind: 'cloud_manta', thaiLabel: 'กระเบนเมฆา', defaultColor: 'cyan', airborne: true, patterns: [/กระเบน|ปลากระเบน|\bmantas?\b/i] },
 ]
 
 const WEATHER_PATTERNS: Array<{ preset: WeatherPreset; label: string; lockedKey?: string; regex: RegExp }> = [
@@ -365,8 +395,11 @@ export function compileLocalSpell(
       continue
     }
 
-    // 4) Lantern lighting updates or additions
-    if (/ตะเกียง|โคมไฟ|ไฟทั้งเกาะ|\blantern/i.test(clause)) {
+    // 4) Lantern lighting updates or additions (skip floating Yi Peng sky lanterns)
+    if (
+      /ตะเกียง|โคมไฟ|ไฟทั้งเกาะ|\blantern/i.test(clause) &&
+      !/โคมลอย|ยี่เป็ง|\b(?:sky|floating)[_\s]?lantern/i.test(clause)
+    ) {
       const isCreate = /สร้าง|เพิ่ม|วาง|ใส่|\badd\b|\bplace\b|\bspawn\b/i.test(clause)
       const bright = /สว่างสุด|สว่างมาก|จ้า|\bmax\b|\bbrightest\b|\bfull\b/i.test(clause) ? 1.0 : 0.85
       if (isCreate) {
